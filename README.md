@@ -1,405 +1,205 @@
 # Embedding Service
 
-Spring Boot service that consumes ready document chunks, generates embeddings with Ollama, stores vectors in OpenSearch, persists embedding job state in PostgreSQL, and exposes retrieval APIs for downstream RAG services.
+Spring Boot service that turns the chunks of a processed document into vectors and serves
+semantic search over them. It reads `document-ready` events from SQS, fetches the chunks from
+`rag-document-processing-service`, embeds them with Ollama, stores the vectors in OpenSearch,
+keeps job state in PostgreSQL, and announces the result on the `embedding-created` queue.
 
-## Production Responsibilities
+It does not parse PDFs, chunk text or answer questions. Those steps belong to the other services
+of the Document RAG Platform.
 
-This service owns:
+## Where it fits
 
-- Consuming document-ready events from the Document Processing Service.
-- Fetching document metadata and paginated chunks from the Document Processing Service.
-- Generating embeddings through Ollama.
-- Persisting embedding job and chunk status in PostgreSQL.
-- Storing and searching vectors in OpenSearch.
-- Exposing manual embedding, status, and semantic search APIs.
+```text
+rag-document-processing-service ──► SQS document-ready ──► rag-embedding-service
+                                                               │  GET /documents/{id}/chunks
+                                                               │  Ollama /api/embed
+                                                               │  OpenSearch (k-NN vectors)
+                                                               └─► SQS embedding-created
+                                                                     └─► processing service marks the document INDEXED
 
-It does not parse PDFs, clean text, chunk documents, or modify records in the Document Processing Service.
+rag-query-service ──► POST /api/v1/embeddings/search ──► top matching chunks
+```
 
-## Runtime Flow
+| Queue | Direction | Purpose |
+| --- | --- | --- |
+| `document-ready` | consumed | A document has been chunked and is ready to embed |
+| `embedding-created` | published | Embedding finished (or failed) for a document |
 
-1. Document Processing Service finishes processing a PDF and marks the document `READY`.
-2. It emits a document-ready event.
-3. Embedding Service creates an embedding job in PostgreSQL.
-4. It fetches chunks page by page from `GET /documents/{documentId}/chunks?page=0&size=200`.
-5. It calls Ollama `/api/embeddings` using the configured model.
-6. It bulk upserts vector documents into OpenSearch using deterministic IDs: `documentId:chunkId:embeddingModel`.
-7. It marks the job `READY`.
-8. Search requests embed the query with the same model and perform OpenSearch k-NN search.
+A message that fails five times moves to the queue's dead-letter queue (`document-ready-dlq`).
+Vectors are written with the id `documentId:chunkId:embeddingModel`, so a repeated event
+overwrites the same records instead of creating duplicates.
 
-Example document-ready event:
+## Prerequisites
+
+| Tool | Version | Needed for |
+| --- | --- | --- |
+| JDK | 21 | Building and running from source |
+| Maven | none to install | The Maven wrapper (`./mvnw`, `mvnw.cmd`) downloads Maven 3.9 |
+| Docker with Docker Compose v2 | Docker 24+ | The local infrastructure |
+| curl | any | The smoke test below |
+
+At runtime the service needs PostgreSQL 16, OpenSearch 2.x with the k-NN plugin, an SQS
+implementation (LocalStack locally) and, for real embeddings, Ollama with `nomic-embed-text`
+pulled. Give Docker at least 4 GB of memory for OpenSearch, and about 8 GB if Ollama runs in
+Docker as well.
+
+## Quick start
+
+### Option 1: run the whole platform (recommended)
+
+From the parent `document-rag-platform` folder:
+
+```bash
+docker compose up -d --build
+```
+
+This service is then on http://localhost:8082. The parent README explains the rest of the stack.
+
+### Option 2: run this service on its own
+
+This folder has its own `docker-compose.yml` with only what this service needs: LocalStack
+(the SQS queues, created by `localstack/init/ready.d/init-aws.sh`), OpenSearch on 9200 and
+PostgreSQL on 5434. Ollama is optional and sits behind a profile.
+
+1. Start the infrastructure:
+
+   ```bash
+   docker compose up -d
+   docker compose ps      # wait until localstack, opensearch and embedding-db show "healthy"
+   ```
+
+2. Run the service from source with the `local` profile (the default). Mock embeddings and
+   built-in sample chunks mean you need neither Ollama nor the processing service yet.
+
+   Linux or macOS:
+
+   ```bash
+   export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
+   export EMBEDDING_PROVIDER=mock CHUNK_CLIENT_MODE=local
+   ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+   ```
+
+   Windows PowerShell:
+
+   ```powershell
+   $env:AWS_ACCESS_KEY_ID = "test"; $env:AWS_SECRET_ACCESS_KEY = "test"
+   $env:EMBEDDING_PROVIDER = "mock"; $env:CHUNK_CLIENT_MODE = "local"
+   .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
+   ```
+
+   To run the service in Docker too, instead of from source:
+   `docker compose --profile app up -d --build`. The container uses the same mock defaults.
+
+3. Check it is up: `curl http://localhost:8082/actuator/health`.
+
+4. Follow [Test it](#test-it).
+
+5. Stop everything and delete the data: `docker compose down -v`.
+
+### Using real embeddings and real chunks
+
+Each of these can be switched on by itself:
+
+| To use | Do this |
+| --- | --- |
+| Real Ollama embeddings | `docker compose --profile ollama up -d` (pulls `nomic-embed-text` once), or run Ollama yourself and `ollama pull nomic-embed-text`. Then set `EMBEDDING_PROVIDER=ollama` |
+| Real chunks from the processing service | Run `rag-document-processing-service` on port 8081 (its own README shows how) and set `CHUNK_CLIENT_MODE=document-service` |
+
+With `docker compose --profile app`, the container reaches a processing service on your machine
+at `http://host.docker.internal:8081`.
+
+If you switch to Ollama after storing mock vectors, delete the data first
+(`docker compose down -v`), because both use the same index.
+
+## Configuration
+
+Settings live in `src/main/resources/application.yml`, with profile overrides in
+`application-local.yml` and `application-prod.yml`. Every setting can be overridden with an
+environment variable. Copy `.env.example` to `.env` for your own values and load it into your
+shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
+
+| Variable | Default (`local` profile) | Purpose |
+| --- | --- | --- |
+| `SPRING_PROFILES_ACTIVE` | `local` | `local` for the local stack, `prod` for real AWS |
+| `SERVER_PORT` | `8082` | HTTP port |
+| `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` | `localhost` / `5434` / `embedding` | Job database |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | `embedding` / `embedding` | Job database credentials |
+| `EMBEDDING_PROVIDER` | `ollama` | `ollama` for real vectors, `mock` for fixed test vectors |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama address |
+| `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model |
+| `EMBEDDING_DIMENSION` | `768` | Vector size. Must match the model and the index |
+| `EMBEDDING_BATCH_SIZE` | `32` | Chunks per Ollama call |
+| `CHUNK_CLIENT_MODE` | `document-service` | `document-service` fetches real chunks, `local` returns one sample chunk per document |
+| `DOCUMENT_SERVICE_BASE_URL` | `http://localhost:8081` | Processing service address |
+| `VECTOR_STORE_MODE` | `opensearch` | `opensearch`, or `in-memory` for tests |
+| `JOB_STORE_MODE` | `jpa` | `jpa` (PostgreSQL), or `in-memory` for tests |
+| `OPENSEARCH_ENDPOINT` | `http://localhost:9200` | OpenSearch address |
+| `OPENSEARCH_USERNAME` / `OPENSEARCH_PASSWORD` | `admin` / `admin` | Ignored when OpenSearch security is off, as in the local compose |
+| `OPENSEARCH_INDEX_NAME` | `document_embeddings_v1` | Index created on startup, behind the `document_embeddings_read` and `document_embeddings_write` aliases |
+| `AWS_REGION` | `us-east-1` | SQS region |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | none | `test` / `test` for LocalStack. In AWS, use an IAM role |
+| `AWS_SQS_ENDPOINT` | `http://localhost:4566` | SQS endpoint override. Leave empty in AWS |
+| `SQS_LISTENER_ENABLED` | `true` | Read `document-ready` messages |
+| `DOCUMENT_READY_QUEUE_URL` | `http://localhost:4566/000000000000/document-ready` | Queue this service reads |
+| `EVENT_PUBLISHER_MODE` | `sqs` | `sqs`, or `logging` to only log the result |
+| `EMBEDDING_CREATED_QUEUE_URL` | `http://localhost:4566/000000000000/embedding-created` | Queue the result goes to |
+| `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
+| `SECURITY_JWT_ENABLED` | `false` (`true` in `prod`) | Require a JWT on the API |
+
+## Test it
+
+With the service running as in Option 2 (bash; on Windows use Git Bash or WSL):
+
+```bash
+DOC=$(uuidgen)
+
+# 1. Send the event the processing service would send
+docker compose exec localstack awslocal sqs send-message \
+  --queue-url http://localhost:4566/000000000000/document-ready \
+  --message-body "{\"documentId\":\"$DOC\",\"checksum\":\"test\",\"chunkCount\":1,\"readyAt\":\"2026-01-01T00:00:00Z\"}"
+
+# 2. A few seconds later the job is READY
+curl -s http://localhost:8082/api/v1/embeddings/documents/$DOC/status
+
+# 3. Search finds the chunk
+curl -s -X POST http://localhost:8082/api/v1/embeddings/search \
+  -H 'Content-Type: application/json' -d '{"query":"hello","topK":3}'
+
+# 4. The result event is waiting on embedding-created
+docker compose exec localstack awslocal sqs get-queue-attributes \
+  --queue-url http://localhost:4566/000000000000/embedding-created \
+  --attribute-names ApproximateNumberOfMessages
+```
+
+You can also start a job without SQS: `curl -s -X POST http://localhost:8082/api/v1/embeddings/documents/$DOC`.
+
+## Build, test and format
+
+```bash
+./mvnw verify            # compile, unit tests and the format check
+./mvnw spotless:apply    # fix formatting (google-java-format, AOSP style)
+```
+
+## API
+
+All paths start with `/api/v1/embeddings`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /documents/{documentId}` | Start or retry embedding for a document |
+| `GET /documents/{documentId}/status` | Job status: `totalChunks`, `completedChunks`, `failedChunks`, `status` |
+| `POST /events/document-ready` | Same as the SQS event, over HTTP |
+| `POST /search` | Semantic search. Body: `query`, `topK` (1 to 50), optional `documentIds` |
+| `POST /` and `POST /batch` | Embed and store one chunk, or a list of chunks, sent in the request |
+| `GET /{chunkId}` / `DELETE /{chunkId}` | Read or delete one stored vector |
+
+Also: `GET /api/v1/status/{documentId}`, `GET /api/v1/health`, and the actuator endpoints
+`/actuator/health`, `/actuator/prometheus` and `/actuator/metrics`.
+
+Search request:
 
 ```json
-{
-  "documentId": "bde09e5d-608d-43ad-9048-6dce424fcad0",
-  "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "chunkCount": 42,
-  "readyAt": "2026-08-03T14:30:00Z"
-}
-```
-
-## Production Defaults
-
-`application.yml` is configured for production-oriented defaults:
-
-| Setting | Default |
-|---|---|
-| `embedding.provider` | `ollama` |
-| `chunk-client.mode` | `document-service` |
-| `job-store.mode` | `jpa` |
-| `vector-store.mode` | `opensearch` |
-| `app.ollama.embedding-model` | `nomic-embed-text` |
-| `embedding.dimension` | `768` |
-
-Use `mock`, `local`, or `in-memory` only for tests or isolated local development.
-
-## Required Services
-
-- Java 21+
-- PostgreSQL
-- OpenSearch with k-NN enabled
-- Ollama with the selected embedding model pulled
-- Document Processing Service
-
-## Higher Environment Infrastructure
-
-For local platform runs, the parent `document-rag-platform/docker-compose.yml` provides PostgreSQL, LocalStack, OpenSearch, Ollama, and the Document Processing Service. The service runs with:
-
-```text
-SPRING_PROFILES_ACTIVE=local
-```
-
-In local profile, SQS polling is disabled by default for standalone test runs. The parent Docker Compose file explicitly enables it with:
-
-```text
-SQS_LISTENER_ENABLED=true
-```
-
-For dev, staging, or production, run with:
-
-```text
-SPRING_PROFILES_ACTIVE=prod
-```
-
-Do not use LocalStack endpoint values in higher environments. Leave `AWS_SQS_ENDPOINT` empty or unset so the AWS SDK uses real AWS SQS endpoints for `AWS_REGION`.
-
-### PostgreSQL
-
-Create a dedicated database for embedding jobs, chunk embedding status, retry logs, and audit records.
-
-```text
-POSTGRES_HOST=embedding-db.prod.internal
-POSTGRES_PORT=5432
-POSTGRES_DB=embedding
-POSTGRES_USER=<from-secret>
-POSTGRES_PASSWORD=<from-secret>
-```
-
-Production notes:
-
-- Use a managed PostgreSQL service where possible.
-- Enable backups and point-in-time recovery.
-- Use TLS for database traffic.
-- Keep one database/schema per environment.
-- Flyway migrations are included under `src/main/resources/db/migration`.
-
-### OpenSearch
-
-OpenSearch stores embedding vectors and serves semantic search.
-
-```text
-VECTOR_STORE_MODE=opensearch
-OPENSEARCH_ENDPOINT=https://opensearch-prod.example.com
-OPENSEARCH_USERNAME=<from-secret>
-OPENSEARCH_PASSWORD=<from-secret>
-OPENSEARCH_READ_ALIAS=document_embeddings_read
-OPENSEARCH_WRITE_ALIAS=document_embeddings_write
-```
-
-The OpenSearch index dimension must match the embedding model:
-
-```text
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-EMBEDDING_DIMENSION=768
-```
-
-If the model or dimension changes, create a new vector index and re-embed documents. Do not mix vectors from different dimensions in the same index.
-
-### Ollama Or Embedding Model Runtime
-
-The service calls Ollama-compatible embedding APIs.
-
-```text
-OLLAMA_BASE_URL=https://ollama-prod.internal.example.com
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-OLLAMA_REQUEST_TIMEOUT=PT30S
-```
-
-Production notes:
-
-- Keep the model version stable for an index.
-- Ensure enough CPU/GPU capacity for expected queue volume.
-- Use internal networking and TLS where available.
-- Scale embedding workers based on queue depth, OpenSearch bulk latency, and model latency.
-
-### Amazon SQS
-
-The service consumes document-ready events and can publish embedding-created events.
-
-```text
-AWS_REGION=us-east-1
-AWS_SQS_ENDPOINT=
-SQS_LISTENER_ENABLED=true
-DOCUMENT_READY_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/<account-id>/document-ready-prod
-EMBEDDING_CREATED_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/<account-id>/embedding-created-prod
-EVENT_PUBLISHER_MODE=sqs
-```
-
-Required AWS permissions:
-
-```text
-sqs:ReceiveMessage
-sqs:DeleteMessage
-sqs:ChangeMessageVisibility
-sqs:SendMessage
-sqs:GetQueueAttributes
-```
-
-Queue recommendations:
-
-- Configure a dead-letter queue for `document-ready`.
-- Set visibility timeout longer than the maximum expected embedding job time.
-- Keep queue names environment-specific.
-- Monitor queue depth, DLQ depth, receive errors, and processing latency.
-
-### Document Processing Service
-
-The service fetches document metadata and chunks from `rag-document-processing-service`.
-
-```text
-DOCUMENT_SERVICE_BASE_URL=https://document-processing.internal.example.com
-DOCUMENT_SERVICE_CHUNK_PAGE_SIZE=200
-DOCUMENT_SERVICE_REQUEST_TIMEOUT=PT30S
-CHUNK_CLIENT_MODE=document-service
-```
-
-Use an internal service URL or internal load balancer. This service does not need public internet access to the Document Processing Service.
-
-### Security
-
-For shared or public higher environments:
-
-```text
-SECURITY_JWT_ENABLED=true
-```
-
-Then provide the resource server/JWT issuer configuration expected by the deployment. Keep `SECURITY_JWT_ENABLED=false` only for local development or isolated private environments.
-
-### Production Example
-
-```text
-SPRING_PROFILES_ACTIVE=prod
-SERVER_PORT=8080
-
-POSTGRES_HOST=embedding-db.prod.internal
-POSTGRES_PORT=5432
-POSTGRES_DB=embedding
-POSTGRES_USER=<from-secret>
-POSTGRES_PASSWORD=<from-secret>
-
-DOCUMENT_SERVICE_BASE_URL=https://document-processing.internal.example.com
-
-OLLAMA_BASE_URL=https://ollama-prod.internal.example.com
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-EMBEDDING_PROVIDER=ollama
-EMBEDDING_DIMENSION=768
-EMBEDDING_BATCH_SIZE=128
-
-VECTOR_STORE_MODE=opensearch
-OPENSEARCH_ENDPOINT=https://opensearch-prod.example.com
-OPENSEARCH_USERNAME=<from-secret>
-OPENSEARCH_PASSWORD=<from-secret>
-
-AWS_REGION=us-east-1
-AWS_SQS_ENDPOINT=
-SQS_LISTENER_ENABLED=true
-DOCUMENT_READY_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/<account-id>/document-ready-prod
-EMBEDDING_CREATED_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/<account-id>/embedding-created-prod
-
-JOB_STORE_MODE=jpa
-CHUNK_CLIENT_MODE=document-service
-EVENT_PUBLISHER_MODE=sqs
-SECURITY_JWT_ENABLED=true
-```
-
-AWS credentials should come from the hosting platform IAM role, not from hardcoded access keys.
-
-## Environment Variables
-
-```bash
-SERVER_PORT=8080
-
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=embedding
-POSTGRES_USER=embedding
-POSTGRES_PASSWORD=embedding
-
-DOCUMENT_SERVICE_BASE_URL=http://localhost:8081
-DOCUMENT_SERVICE_CHUNK_PAGE_SIZE=200
-DOCUMENT_SERVICE_REQUEST_TIMEOUT=PT30S
-
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-OLLAMA_REQUEST_TIMEOUT=PT30S
-
-EMBEDDING_PROVIDER=ollama
-EMBEDDING_DIMENSION=768
-EMBEDDING_BATCH_SIZE=128
-
-VECTOR_STORE_MODE=opensearch
-OPENSEARCH_ENDPOINT=http://localhost:9200
-OPENSEARCH_USERNAME=admin
-OPENSEARCH_PASSWORD=admin
-OPENSEARCH_READ_ALIAS=document_embeddings_read
-OPENSEARCH_WRITE_ALIAS=document_embeddings_write
-
-JOB_STORE_MODE=jpa
-CHUNK_CLIENT_MODE=document-service
-```
-
-Important: `OLLAMA_EMBEDDING_MODEL` and `EMBEDDING_DIMENSION` must match the model. If the model changes, create a new OpenSearch index with the new dimension and re-embed documents.
-
-## Setup
-
-### Full Three-Service Platform
-
-Use this when you want the local stack to behave like production wiring:
-
-```powershell
-cd C:\Users\ASUS\OneDrive\Desktop\mycodes\document-rag-platform\rag-embedding-service
-docker compose -f docker-compose.platform.yml up --build
-```
-
-This starts:
-
-| Component | Host port | Purpose |
-|---|---:|---|
-| `rag-upload-service` | `8080` | Accepts uploads, stores files in S3, triggers processing |
-| `rag-document-processing-service` | `8081` | Reads PDFs from S3, cleans/chunks text, stores chunks |
-| `rag-embedding-service` | `8082` | Consumes SQS events, embeds chunks, stores/searches vectors |
-| LocalStack | `4566` | Local S3 bucket `documents` and SQS queues |
-| OpenSearch | `9200` | Upload metadata and embedding vectors |
-| Ollama | `11434` | Local embedding model runtime |
-| Processing PostgreSQL | `5433` | Document/chunk relational state |
-| Embedding PostgreSQL | `5434` | Embedding job/chunk relational state |
-
-Expected local flow:
-
-1. Upload a PDF through `rag-upload-service`.
-2. `rag-upload-service` stores the PDF in LocalStack S3 and calls `rag-document-processing-service`.
-3. `rag-document-processing-service` extracts, cleans, chunks, persists, then publishes `document-ready` to SQS.
-4. `rag-embedding-service` consumes the event, fetches chunks over HTTP, generates Ollama embeddings, and upserts vectors into OpenSearch.
-5. Query vectors through `POST http://localhost:8082/api/v1/embeddings/search`.
-
-The compose file uses source builds for all three services:
-
-- `C:\Users\ASUS\OneDrive\Desktop\mycodes\document-rag-platform\rag-embedding-service`
-- `C:\Users\ASUS\OneDrive\Desktop\mycodes\document-rag-platform\rag-document-processing-service`
-- `C:\Users\ASUS\OneDrive\Desktop\mycodes\document-rag-platform\rag-upload-service`
-
-Before running, make sure Docker Desktop is running and the ports above are free. The first run can take time because Docker pulls PostgreSQL, OpenSearch, LocalStack, Ollama, and the `nomic-embed-text` model.
-
-### Embedding Service Only
-
-1. Build the service:
-
-```bash
-.\mvnw.cmd package
-```
-
-2. Pull the Ollama model:
-
-```bash
-ollama pull nomic-embed-text
-```
-
-3. Start dependencies and service locally:
-
-```bash
-docker compose up --build
-```
-
-Flyway applies the PostgreSQL schema automatically from `src/main/resources/db/migration`. The service creates the OpenSearch index automatically from `src/main/resources/opensearch/document_embeddings_768.json` when `OPENSEARCH_BOOTSTRAP_ENABLED=true`.
-
-Manual schema/index files are also available for controlled production rollout:
-
-- `docs/postgres-schema.sql`
-- `docs/opensearch-index.json`
-
-4. Run tests locally:
-
-```bash
-.\mvnw.cmd test
-```
-
-5. Build the jar:
-
-```bash
-.\mvnw.cmd package
-```
-
-6. Start the service:
-
-```bash
-java -jar target/rag-embedding-service-0.0.1-SNAPSHOT.jar
-```
-
-## Production Deployment Checklist
-
-Before deploying, make sure these infrastructure values exist:
-
-- PostgreSQL database and credentials.
-- OpenSearch endpoint with k-NN enabled.
-- Ollama endpoint with `nomic-embed-text` pulled, or another model with matching `EMBEDDING_DIMENSION`.
-- Document Processing Service reachable from this service.
-- SQS document-ready queue URL when `SQS_LISTENER_ENABLED=true`.
-- SQS embedding-created queue URL when `EVENT_PUBLISHER_MODE=sqs`.
-- JWT issuer/audience/resource-server config if `SECURITY_JWT_ENABLED=true`.
-
-## APIs
-
-### Start or Retry Document Embedding
-
-```http
-POST /api/v1/embeddings/documents/{documentId}
-```
-
-### Consume Document-Ready Event
-
-```http
-POST /api/v1/embeddings/events/document-ready
-Content-Type: application/json
-
-{
-  "documentId": "bde09e5d-608d-43ad-9048-6dce424fcad0",
-  "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "chunkCount": 42,
-  "readyAt": "2026-08-03T14:30:00Z"
-}
-```
-
-### Get Document Embedding Status
-
-```http
-GET /api/v1/embeddings/documents/{documentId}/status
-```
-
-### Search Vectors
-
-```http
-POST /api/v1/embeddings/search
-Content-Type: application/json
-
 {
   "query": "What are the cancellation terms?",
   "topK": 5,
@@ -407,33 +207,58 @@ Content-Type: application/json
 }
 ```
 
-## Idempotency
+`embedding-created` event:
 
-- OpenSearch document ID is `documentId:chunkId:embeddingModel`.
-- Reprocessing the same document-ready event overwrites the same vector records.
-- PostgreSQL status rows are upserted by `chunkId + embeddingModel + checksum`.
-- For document-level re-embedding, existing vectors for the same `documentId + embeddingModel` are deleted before current chunks are indexed. Keep the Document Processing Service event idempotent and retryable.
+```json
+{
+  "eventType": "EMBEDDING_CREATED",
+  "documentId": "bde09e5d-608d-43ad-9048-6dce424fcad0",
+  "embeddingJobId": "…",
+  "embeddingIds": ["…"],
+  "chunkIds": ["…"],
+  "embeddingModel": "nomic-embed-text",
+  "embeddingDimension": 768,
+  "status": "COMPLETED",
+  "createdAt": "2026-08-03T14:31:00Z",
+  "correlationId": "…"
+}
+```
 
-## Health and Monitoring
+## Troubleshooting
 
-- Liveness/readiness: `/actuator/health`
-- Metrics: `/actuator/prometheus`
-- OpenSearch health indicator performs a `HEAD /` check when `VECTOR_STORE_MODE=opensearch`.
+| What you see | What to check |
+| --- | --- |
+| `Connection to localhost:5434 refused` | The database is not running: `docker compose up -d embedding-db` |
+| `Unable to load credentials from any of the providers` | Set `AWS_ACCESS_KEY_ID=test` and `AWS_SECRET_ACCESS_KEY=test` for LocalStack |
+| `QueueDoesNotExist` | LocalStack's init script did not run. Check `docker compose logs localstack` for the `created queue` lines. On Windows, make sure the script has LF line endings |
+| Job `FAILED` with a connection error to `localhost:11434` | Ollama is not running, or the model is not pulled. Use `EMBEDDING_PROVIDER=mock`, or start the `ollama` profile |
+| Job `FAILED` with a connection error to `localhost:8081` | The processing service is not running. Use `CHUNK_CLIENT_MODE=local`, or start it |
+| `mapper_parsing_exception` or a dimension error from OpenSearch | `EMBEDDING_DIMENSION` does not match the model or the existing index. Delete the local data with `docker compose down -v` |
+| OpenSearch container keeps restarting | Give Docker at least 4 GB of memory. On Linux, run `sudo sysctl -w vm.max_map_count=262144` |
+| Messages pile up in `document-ready-dlq` | Each failed five times. Look at the service log for the cause, then send them again |
+| `port is already allocated` from `docker compose up` | Another stack (the parent's, or another service's) uses the same ports. Stop it with `docker compose down` in that folder |
 
-Track at minimum:
+## Higher environments
 
-- embedding jobs accepted/completed/failed
-- embeddings generated
-- Ollama latency and failures
-- OpenSearch bulk write latency and failures
-- vector search latency
-- queue retry count and DLQ depth
+Run with `SPRING_PROFILES_ACTIVE=prod`. That profile has no local defaults, so it fails fast when
+any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `DOCUMENT_SERVICE_BASE_URL`, `OLLAMA_BASE_URL`, `OPENSEARCH_ENDPOINT`,
+`OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `AWS_REGION`, `DOCUMENT_READY_QUEUE_URL` and
+`EMBEDDING_CREATED_QUEUE_URL`. Leave `AWS_SQS_ENDPOINT` empty.
 
-## Production Notes
+- **PostgreSQL:** one database per environment, TLS on, backups on. Flyway runs the migrations
+  in `src/main/resources/db/migration` at startup.
+- **OpenSearch:** k-NN enabled, TLS on. Keep one embedding model per index; if the model or the
+  dimension changes, create a new index and embed the documents again.
+- **Ollama:** reachable on an internal address, with enough CPU or GPU for the queue volume.
+- **SQS:** a dead-letter queue on `document-ready`, and a visibility timeout longer than the
+  longest embedding job. The IAM role needs `sqs:ReceiveMessage`, `sqs:DeleteMessage`,
+  `sqs:ChangeMessageVisibility`, `sqs:GetQueueAttributes` and `sqs:SendMessage`.
+- **Security:** JWT validation is on in `prod`. Set
+  `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` to your identity provider, or turn it
+  off with `SECURITY_JWT_ENABLED=false` only inside a private network.
 
-- Use TLS for PostgreSQL, OpenSearch, and service-to-service calls.
-- Do not log raw chunk content or embedding arrays.
-- Keep the embedding model stable after vectors are stored.
-- Size OpenSearch shards for vector workload and memory, not only document count.
-- Use SQS visibility timeout longer than the maximum expected embedding job time.
-- Enable JWT validation with `SECURITY_JWT_ENABLED=true` for public or shared environments.
+Watch embedding jobs completed and failed, Ollama latency, OpenSearch bulk latency, search
+latency and the dead-letter queue depth. Don't log chunk content or vectors.
+
+More detail: `docs/ARCHITECTURE.md`, `docs/opensearch-index.json` and `docs/postgres-schema.sql`.
