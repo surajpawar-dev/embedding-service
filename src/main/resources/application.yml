@@ -251,7 +251,7 @@ platform:
     aspect-enabled: ${PLATFORM_LOGGING_ASPECT_ENABLED:true}
     slow-threshold: ${PLATFORM_LOGGING_SLOW_THRESHOLD:1s}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   api:
     title: Embedding service API
     description: Embeds document chunks and runs vector and hybrid search.
