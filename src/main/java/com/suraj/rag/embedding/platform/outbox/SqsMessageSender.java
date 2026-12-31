@@ -1,13 +1,11 @@
 package com.suraj.rag.embedding.platform.outbox;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 /** Sends one message to a queue. FIFO queues also get a group and a deduplication id. */
 @Component
-@ConditionalOnBean(SqsClient.class)
 public class SqsMessageSender implements MessageSender {
 
     private static final String FIFO_SUFFIX = ".fifo";

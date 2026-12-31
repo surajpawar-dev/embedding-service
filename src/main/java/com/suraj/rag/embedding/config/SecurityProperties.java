@@ -23,10 +23,10 @@ public record SecurityProperties(
         if (jwkSetUri != null && !jwkSetUri.isBlank()) {
             return jwkSetUri;
         }
-        return stripTrailingSlashes(issuerUri) + JWKS_PATH;
+        return stripTrailingSlashes(issuerUri) + WELL_KNOWN_JWKS;
     }
 
-    private static final String JWKS_PATH = "/.well-known/jwks.json";
+    private static final String WELL_KNOWN_JWKS = "/.well-known/jwks.json";
 
     private static String stripTrailingSlashes(String uri) {
         int end = uri.length();
