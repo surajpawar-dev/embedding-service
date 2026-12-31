@@ -11,11 +11,14 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -57,6 +60,31 @@ public class GlobalExceptionHandler {
                 exception.getMessage());
         return build(
                 exception.httpStatus(), exception.errorCode(), exception.getMessage(), request);
+    }
+
+    /**
+     * Keeps framework errors such as an unknown path (404) or wrong method (405) at their own
+     * status.
+     */
+    @ExceptionHandler({
+        ErrorResponseException.class,
+        NoResourceFoundException.class,
+        HttpRequestMethodNotSupportedException.class
+    })
+    ResponseEntity<ErrorResponse> handleFrameworkError(
+            Exception exception, HttpServletRequest request) {
+        HttpStatus status =
+                HttpStatus.valueOf(
+                        ((org.springframework.web.ErrorResponse) exception)
+                                .getStatusCode()
+                                .value());
+        ErrorCode code =
+                status == HttpStatus.NOT_FOUND
+                        ? ErrorCode.RESOURCE_NOT_FOUND
+                        : status.is4xxClientError()
+                                ? ErrorCode.VALIDATION_ERROR
+                                : ErrorCode.INTERNAL_ERROR;
+        return build(status, code, status.getReasonPhrase(), request);
     }
 
     @ExceptionHandler(Exception.class)
