@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
     OllamaProperties.class,
     OpenSearchProperties.class,
     AwsSqsProperties.class,
-    SecurityProperties.class
+    SecurityProperties.class,
+    SearchProperties.class
 })
 public class PropertiesConfig {}

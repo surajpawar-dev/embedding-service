@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.suraj.rag.embedding.config.OpenSearchProperties;
+import com.suraj.rag.embedding.config.SearchProperties;
 import com.suraj.rag.embedding.domain.EmbeddingVector;
 import com.suraj.rag.embedding.exception.VectorStoreException;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
@@ -19,7 +20,10 @@ import java.util.UUID;
 import org.apache.http.util.EntityUtils;
 import org.opensearch.client.Request;
 import org.opensearch.client.Response;
+import org.opensearch.client.ResponseException;
 import org.opensearch.client.RestClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
@@ -29,18 +33,29 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "vector-store", name = "mode", havingValue = "opensearch")
 public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
+    private static final Logger log = LoggerFactory.getLogger(OpenSearchVectorStoreAdapter.class);
     private static final TypeReference<Map<String, Object>> METADATA_TYPE =
             new TypeReference<>() {};
+    private static final Map<String, Object> SOURCE_WITHOUT_EMBEDDING =
+            Map.of("excludes", List.of("embedding"));
 
     private final RestClient restClient;
     private final OpenSearchProperties properties;
     private final ObjectMapper objectMapper;
+    private final SearchProperties searchProperties;
+    private final HybridSearchSupport hybridSearchSupport;
 
     public OpenSearchVectorStoreAdapter(
-            RestClient restClient, OpenSearchProperties properties, ObjectMapper objectMapper) {
+            RestClient restClient,
+            OpenSearchProperties properties,
+            ObjectMapper objectMapper,
+            SearchProperties searchProperties,
+            HybridSearchSupport hybridSearchSupport) {
         this.restClient = restClient;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.searchProperties = searchProperties;
+        this.hybridSearchSupport = hybridSearchSupport;
     }
 
     @Override
@@ -161,6 +176,150 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
             backoff = @Backoff(delay = 1000, multiplier = 2.0))
     public List<ScoredEmbeddingVector> search(
             float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel) {
+        Map<String, Object> body =
+                Map.of(
+                        "size",
+                        topK,
+                        "query",
+                        knnQuery(queryEmbedding, topK, documentIds, embeddingModel),
+                        "_source",
+                        SOURCE_WITHOUT_EMBEDDING);
+        return toScored(executeSearch(body));
+    }
+
+    @Override
+    @Retryable(
+            retryFor = VectorStoreException.class,
+            maxAttempts = 3,
+            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    public List<ScoredEmbeddingVector> keywordSearch(
+            String queryText, int topK, List<UUID> documentIds, String embeddingModel) {
+        Map<String, Object> body =
+                Map.of(
+                        "size",
+                        topK,
+                        "query",
+                        keywordQuery(queryText, documentIds, embeddingModel),
+                        "_source",
+                        SOURCE_WITHOUT_EMBEDDING);
+        return toScored(executeSearch(body));
+    }
+
+    @Override
+    @Retryable(
+            retryFor = VectorStoreException.class,
+            maxAttempts = 3,
+            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    public List<ScoredEmbeddingVector> hybridSearch(
+            String queryText,
+            float[] queryEmbedding,
+            int topK,
+            List<UUID> documentIds,
+            String embeddingModel) {
+        SearchProperties.Hybrid hybrid = searchProperties.hybrid();
+        int candidates = Math.max(topK, hybrid.candidates());
+        if (hybridSearchSupport.pipelineAvailable()) {
+            try {
+                return pipelineHybridSearch(
+                        queryText, queryEmbedding, topK, candidates, documentIds, embeddingModel);
+            } catch (ResponseException exception) {
+                // A 4xx means the pipeline or the hybrid query is not usable on this cluster;
+                // stop trying it and merge the results here from now on.
+                int status = exception.getResponse().getStatusLine().getStatusCode();
+                if (status < 400 || status >= 500) {
+                    throw new VectorStoreException("Hybrid search failed in OpenSearch", exception);
+                }
+                hybridSearchSupport.disablePipeline();
+                log.warn(
+                        "Hybrid search with pipeline {} failed ({}); merging results in this"
+                                + " service from now on",
+                        hybrid.pipelineName(),
+                        status);
+            } catch (IOException exception) {
+                throw new VectorStoreException("Hybrid search failed in OpenSearch", exception);
+            }
+        }
+        return ReciprocalRankFusion.fuse(
+                List.of(
+                        keywordSearch(queryText, candidates, documentIds, embeddingModel),
+                        search(queryEmbedding, candidates, documentIds, embeddingModel)),
+                hybrid.rankConstant(),
+                topK);
+    }
+
+    private List<ScoredEmbeddingVector> pipelineHybridSearch(
+            String queryText,
+            float[] queryEmbedding,
+            int topK,
+            int candidates,
+            List<UUID> documentIds,
+            String embeddingModel)
+            throws IOException {
+        Map<String, Object> body =
+                Map.of(
+                        "size",
+                        candidates,
+                        "query",
+                        Map.of(
+                                "hybrid",
+                                Map.of(
+                                        "queries",
+                                        List.of(
+                                                keywordQuery(
+                                                        queryText, documentIds, embeddingModel),
+                                                knnQuery(
+                                                        queryEmbedding,
+                                                        candidates,
+                                                        documentIds,
+                                                        embeddingModel)))),
+                        "_source",
+                        SOURCE_WITHOUT_EMBEDDING);
+        Request request = new Request("POST", "/" + properties.readAlias() + "/_search");
+        request.addParameter("search_pipeline", searchProperties.hybrid().pipelineName());
+        request.setJsonEntity(toJson(body));
+        List<ScoredEmbeddingVector> hits = toScored(parseHits(restClient.performRequest(request)));
+        return hits.size() > topK ? hits.subList(0, topK) : hits;
+    }
+
+    private Map<String, Object> knnQuery(
+            float[] queryEmbedding, int k, List<UUID> documentIds, String embeddingModel) {
+        // The filter sits inside the knn clause so OpenSearch filters while it searches
+        // (efficient filtering). As a post-filter it could drop every one of the k nearest
+        // neighbours and return nothing for a document-scoped question.
+        return Map.of(
+                "knn",
+                Map.of(
+                        "embedding",
+                        Map.of(
+                                "vector",
+                                toList(queryEmbedding),
+                                "k",
+                                k,
+                                "filter",
+                                Map.of(
+                                        "bool",
+                                        Map.of("filter", filters(documentIds, embeddingModel))))));
+    }
+
+    private Map<String, Object> keywordQuery(
+            String queryText, List<UUID> documentIds, String embeddingModel) {
+        return Map.of(
+                "bool",
+                Map.of(
+                        "must",
+                        List.of(
+                                Map.of(
+                                        "multi_match",
+                                        Map.of(
+                                                "query",
+                                                queryText,
+                                                "fields",
+                                                List.of("content", "title^2", "section^1.5")))),
+                        "filter",
+                        filters(documentIds, embeddingModel)));
+    }
+
+    private List<Object> filters(List<UUID> documentIds, String embeddingModel) {
         List<Object> filters = new ArrayList<>();
         filters.add(Map.of("term", Map.of("embeddingModel", embeddingModel)));
         if (documentIds != null && !documentIds.isEmpty()) {
@@ -171,47 +330,34 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                     "documentId",
                                     documentIds.stream().map(UUID::toString).toList())));
         }
-        // The filter sits inside the knn clause so OpenSearch filters while it searches
-        // (efficient filtering). As a post-filter it could drop every one of the k nearest
-        // neighbours and return nothing for a document-scoped question.
-        Map<String, Object> knnQuery =
-                Map.of(
-                        "vector",
-                        toList(queryEmbedding),
-                        "k",
-                        topK,
-                        "filter",
-                        Map.of("bool", Map.of("filter", filters)));
-        Map<String, Object> body =
-                Map.of(
-                        "size",
-                        topK,
-                        "query",
-                        Map.of("knn", Map.of("embedding", knnQuery)),
-                        "_source",
-                        Map.of("excludes", List.of("embedding")));
-        return executeSearch(body).stream()
+        return filters;
+    }
+
+    private List<ScoredEmbeddingVector> toScored(List<SearchHit> hits) {
+        return hits.stream()
                 .map(hit -> new ScoredEmbeddingVector(hit.vector(), hit.score()))
                 .toList();
+    }
+
+    private List<SearchHit> parseHits(Response response) throws IOException {
+        JsonNode hits =
+                objectMapper
+                        .readTree(EntityUtils.toString(response.getEntity()))
+                        .path("hits")
+                        .path("hits");
+        List<SearchHit> results = new ArrayList<>();
+        for (JsonNode hit : hits) {
+            results.add(
+                    new SearchHit(toVector(hit.path("_source")), hit.path("_score").asDouble(0.0)));
+        }
+        return results;
     }
 
     private List<SearchHit> executeSearch(Map<String, Object> body) {
         Request request = new Request("POST", "/" + properties.readAlias() + "/_search");
         request.setJsonEntity(toJson(body));
         try {
-            Response response = restClient.performRequest(request);
-            JsonNode hits =
-                    objectMapper
-                            .readTree(EntityUtils.toString(response.getEntity()))
-                            .path("hits")
-                            .path("hits");
-            List<SearchHit> results = new ArrayList<>();
-            for (JsonNode hit : hits) {
-                results.add(
-                        new SearchHit(
-                                toVector(hit.path("_source")), hit.path("_score").asDouble(0.0)));
-            }
-            return results;
+            return parseHits(restClient.performRequest(request));
         } catch (IOException exception) {
             throw new VectorStoreException("Failed to search vectors in OpenSearch", exception);
         }

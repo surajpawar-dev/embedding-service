@@ -1,8 +1,10 @@
 package com.suraj.rag.embedding.service.impl;
 
 import com.suraj.rag.embedding.config.EmbeddingProperties;
+import com.suraj.rag.embedding.config.SearchProperties;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.domain.EmbeddingStatusPolicy;
+import com.suraj.rag.embedding.domain.SearchMode;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingSearchMatch;
 import com.suraj.rag.embedding.dto.EmbeddingSearchRequest;
@@ -30,6 +32,7 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
     private final VectorStorePort vectorStorePort;
     private final EmbeddingProperties embeddingProperties;
     private final EmbeddingMetrics metrics;
+    private final SearchProperties searchProperties;
 
     public EmbeddingQueryServiceImpl(
             EmbeddingJobStorePort jobStorePort,
@@ -37,13 +40,15 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
             EmbeddingGeneratorPort embeddingGeneratorPort,
             VectorStorePort vectorStorePort,
             EmbeddingProperties embeddingProperties,
-            EmbeddingMetrics metrics) {
+            EmbeddingMetrics metrics,
+            SearchProperties searchProperties) {
         this.jobStorePort = jobStorePort;
         this.statusPolicy = statusPolicy;
         this.embeddingGeneratorPort = embeddingGeneratorPort;
         this.vectorStorePort = vectorStorePort;
         this.embeddingProperties = embeddingProperties;
         this.metrics = metrics;
+        this.searchProperties = searchProperties;
     }
 
     @Override
@@ -71,6 +76,11 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
     @Transactional(readOnly = true)
     public EmbeddingSearchResponse search(EmbeddingSearchRequest request) {
         int topK = request.topK() == null ? 5 : request.topK();
+        SearchMode mode = SearchMode.from(request.mode(), searchProperties.mode());
+        String keywordQuery =
+                request.keywordQuery() == null || request.keywordQuery().isBlank()
+                        ? request.query()
+                        : request.keywordQuery();
         float[] queryEmbedding =
                 metrics.recordOllama(
                                 () ->
@@ -82,11 +92,18 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
                 metrics
                         .recordVectorSearch(
                                 () ->
-                                        vectorStorePort.search(
-                                                queryEmbedding,
-                                                topK,
-                                                request.documentIds(),
-                                                embeddingProperties.model()))
+                                        mode == SearchMode.HYBRID
+                                                ? vectorStorePort.hybridSearch(
+                                                        keywordQuery,
+                                                        queryEmbedding,
+                                                        topK,
+                                                        request.documentIds(),
+                                                        embeddingProperties.model())
+                                                : vectorStorePort.search(
+                                                        queryEmbedding,
+                                                        topK,
+                                                        request.documentIds(),
+                                                        embeddingProperties.model()))
                         .stream()
                         .map(
                                 match ->
@@ -97,7 +114,8 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
                                                 match.vector().content(),
                                                 match.score(),
                                                 metadata(match)))
-                        .toList());
+                        .toList(),
+                mode.name());
     }
 
     private Map<String, Object> metadata(VectorStorePort.ScoredEmbeddingVector match) {

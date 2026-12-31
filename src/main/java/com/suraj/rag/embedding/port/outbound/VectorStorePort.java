@@ -17,5 +17,20 @@ public interface VectorStorePort {
     List<ScoredEmbeddingVector> search(
             float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel);
 
+    /** Full-text (BM25) search over chunk content, title and section. */
+    List<ScoredEmbeddingVector> keywordSearch(
+            String queryText, int topK, List<UUID> documentIds, String embeddingModel);
+
+    /**
+     * Keyword and vector search merged into one ranking. Scores are fusion scores, so they only
+     * order the results and are not comparable with vector similarity.
+     */
+    List<ScoredEmbeddingVector> hybridSearch(
+            String queryText,
+            float[] queryEmbedding,
+            int topK,
+            List<UUID> documentIds,
+            String embeddingModel);
+
     record ScoredEmbeddingVector(EmbeddingVector vector, double score) {}
 }

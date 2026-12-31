@@ -47,6 +47,17 @@ app:
 vector-store:
   mode: ${VECTOR_STORE_MODE:opensearch}
 
+search:
+  # vector = embeddings only; hybrid = keyword (BM25) + vector, merged by rank
+  mode: ${SEARCH_MODE:hybrid}
+  hybrid:
+    # rrf (OpenSearch 2.19+), normalization (2.10+) or client (merged in this service)
+    technique: ${SEARCH_HYBRID_TECHNIQUE:rrf}
+    pipeline-name: ${SEARCH_HYBRID_PIPELINE:rag-hybrid-search}
+    rank-constant: ${SEARCH_HYBRID_RANK_CONSTANT:60}
+    keyword-weight: ${SEARCH_HYBRID_KEYWORD_WEIGHT:0.3}
+    candidates: ${SEARCH_HYBRID_CANDIDATES:50}
+
 event-publisher:
   mode: ${EVENT_PUBLISHER_MODE:sqs}
 

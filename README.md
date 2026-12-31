@@ -60,6 +60,12 @@ create for a shared environment.
 | AWS credentials | none | `test` / `test` (LocalStack accepts anything) | An IAM role on the service |
 | JWT issuer | none | Off (`SECURITY_JWT_ENABLED=false`) | Your identity provider (Cognito, Keycloak, Auth0 …), on by default in `prod` |
 
+Hybrid search also needs a search pipeline, `rag-hybrid-search`. The service creates it on
+startup. On Amazon OpenSearch Service, use version 2.19 or later and give the service's user
+permission for `PUT _search/pipeline/*`, or create the pipeline once yourself and leave the
+user read-only. On an older cluster, set `SEARCH_HYBRID_TECHNIQUE=normalization` (2.10+) or
+`client`.
+
 The index dimension (`EMBEDDING_DIMENSION`) must match the model. If you change the model,
 create a new index and embed the documents again.
 
@@ -188,6 +194,20 @@ at `http://host.docker.internal:8081`.
 If you switch to Ollama after storing mock vectors, delete the data first
 (`docker compose down -v`), because both use the same index.
 
+## How search works
+
+`POST /api/v1/embeddings/search` runs one of two modes:
+
+- **vector**: the question is embedded and OpenSearch returns the nearest chunks (k-NN).
+- **hybrid** (default): the same k-NN search plus a keyword (BM25) search on the chunk text,
+  title and section. The two lists are merged by rank with reciprocal rank fusion, so a chunk
+  found by both comes first. Keyword search catches exact codes, names and numbers (an invoice
+  number, a clause id) that embeddings often miss.
+
+On startup the service creates the `rag-hybrid-search` search pipeline. If OpenSearch refuses
+it, the service logs a warning and merges the two lists itself, with the same result. Set
+`SEARCH_MODE=vector` to switch hybrid search off.
+
 ## Configuration
 
 Settings live in `src/main/resources/application.yml`, with profile overrides in
@@ -213,6 +233,12 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `OPENSEARCH_ENDPOINT` | `http://localhost:9200` | OpenSearch address |
 | `OPENSEARCH_USERNAME` / `OPENSEARCH_PASSWORD` | `admin` / `admin` | Ignored when OpenSearch security is off, as in the local compose |
 | `OPENSEARCH_INDEX_NAME` | `document_embeddings_v1` | Index created on startup, behind the `document_embeddings_read` and `document_embeddings_write` aliases |
+| `SEARCH_MODE` | `hybrid` | `hybrid` (keyword + vector) or `vector` (vector only). A request can ask for either |
+| `SEARCH_HYBRID_TECHNIQUE` | `rrf` | How the two result lists are merged: `rrf` (OpenSearch 2.19+ search pipeline), `normalization` (2.10+ pipeline, weighted scores) or `client` (merged in this service, any version) |
+| `SEARCH_HYBRID_PIPELINE` | `rag-hybrid-search` | Search pipeline the service creates or updates on startup |
+| `SEARCH_HYBRID_RANK_CONSTANT` | `60` | The `k` in 1 / (k + rank). Higher values flatten the difference between ranks |
+| `SEARCH_HYBRID_KEYWORD_WEIGHT` | `0.3` | Keyword share of the score with `normalization`; vector gets the rest |
+| `SEARCH_HYBRID_CANDIDATES` | `50` | Hits taken from each side before merging |
 | `AWS_REGION` | `us-east-1` | SQS region |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | none | `test` / `test` for LocalStack. In AWS, use an IAM role |
 | `AWS_SQS_ENDPOINT` | `http://localhost:4566` | SQS endpoint override. Leave empty in AWS |
@@ -268,7 +294,7 @@ All paths start with `/api/v1/embeddings`.
 | `POST /documents/{documentId}` | Start or retry embedding for a document |
 | `GET /documents/{documentId}/status` | Job status: `totalChunks`, `completedChunks`, `failedChunks`, `status` |
 | `POST /events/document-ready` | Same as the SQS event, over HTTP |
-| `POST /search` | Semantic search. Body: `query`, `topK` (1 to 50), optional `documentIds` |
+| `POST /search` | Search. Body: `query`, `topK` (1 to 100), optional `documentIds`, optional `mode` (`vector` or `hybrid`, default from `SEARCH_MODE`) and optional `keywordQuery` (the words for the keyword side; `query` when empty). The response names the `mode` it used |
 | `POST /` and `POST /batch` | Embed and store one chunk, or a list of chunks, sent in the request |
 | `GET /{chunkId}` / `DELETE /{chunkId}` | Read or delete one stored vector |
 
@@ -313,6 +339,8 @@ Search request:
 | Job `FAILED` with a connection error to `localhost:8081` | The processing service is not running. Use `CHUNK_CLIENT_MODE=local`, or start it |
 | `mapper_parsing_exception` or a dimension error from OpenSearch | `EMBEDDING_DIMENSION` does not match the model or the existing index. Delete the local data with `docker compose down -v` |
 | OpenSearch container keeps restarting | Give Docker at least 4 GB of memory. On Linux, run `sudo sysctl -w vm.max_map_count=262144` |
+| Log says `Could not create search pipeline` | OpenSearch is older than 2.19 (for `rrf`) or 2.10 (for `normalization`), or its user may not create pipelines. Hybrid search still works, merged in the service. Set `SEARCH_HYBRID_TECHNIQUE=client` to silence the warning, or `normalization` on 2.10 to 2.18 |
+| Hybrid results look the same as vector results | Check the response's `mode`. Short questions with no rare words gain little from keyword search; codes, names and numbers gain the most |
 | Messages pile up in `document-ready-dlq` | Each failed five times. Look at the service log for the cause, then send them again |
 | `port is already allocated` from `docker compose up` | Another stack (the parent's, or another service's) uses the same ports. Stop it with `docker compose down` in that folder |
 
