@@ -25,6 +25,7 @@ aws:
     endpoint: ${AWS_SQS_ENDPOINT:}
     listener-enabled: ${SQS_LISTENER_ENABLED:true}
     document-ready-queue-url: ${DOCUMENT_READY_QUEUE_URL}
+    document-deleted-queue-url: ${DOCUMENT_DELETED_QUEUE_URL}
     embedding-created-queue-url: ${EMBEDDING_CREATED_QUEUE_URL}
 
 security:

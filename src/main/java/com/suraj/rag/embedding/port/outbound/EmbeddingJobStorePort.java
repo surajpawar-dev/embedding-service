@@ -24,4 +24,7 @@ public interface EmbeddingJobStorePort {
     long countByDocumentIdAndStatus(UUID documentId, EmbeddingStatus status);
 
     long countByDocumentId(UUID documentId);
+
+    /** Removes a document's jobs and chunk records. */
+    void deleteByDocumentId(UUID documentId);
 }

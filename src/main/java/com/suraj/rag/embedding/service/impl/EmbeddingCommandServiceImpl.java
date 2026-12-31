@@ -19,6 +19,7 @@ import com.suraj.rag.embedding.port.inbound.CreateBatchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.CreateEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.DeleteEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.HandleChunksCreatedEventUseCase;
+import com.suraj.rag.embedding.port.inbound.RemoveDocumentEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
@@ -42,6 +43,7 @@ public class EmbeddingCommandServiceImpl
                 CreateBatchEmbeddingsUseCase,
                 HandleChunksCreatedEventUseCase,
                 DeleteEmbeddingUseCase,
+                RemoveDocumentEmbeddingsUseCase,
                 StartDocumentEmbeddingUseCase {
 
     private static final Logger log = LoggerFactory.getLogger(EmbeddingCommandServiceImpl.class);
@@ -252,6 +254,14 @@ public class EmbeddingCommandServiceImpl
     @Override
     public void deleteByChunkId(UUID chunkId) {
         vectorStorePort.deleteByChunkId(chunkId);
+    }
+
+    /** Vectors go first, so a failure part way never leaves a document searchable. */
+    @Override
+    public void removeDocument(UUID documentId) {
+        vectorStorePort.deleteByDocumentId(documentId);
+        jobStorePort.deleteByDocumentId(documentId);
+        log.info("Removed the embeddings of a deleted document documentId={}", documentId);
     }
 
     private String resolveModel(String requestedModel) {

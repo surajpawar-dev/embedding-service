@@ -175,6 +175,18 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
     @Override
     @Retry(name = ResilienceNames.OPEN_SEARCH)
+    public void deleteByDocumentId(UUID documentId) {
+        Map<String, Object> body =
+                Map.of(
+                        OpenSearchFields.QUERY,
+                        Map.of(
+                                OpenSearchFields.TERM,
+                                Map.of(OpenSearchFields.FIELD_DOCUMENT_ID, documentId.toString())));
+        deleteByQuery(body, "Failed to delete a deleted document's vectors from OpenSearch");
+    }
+
+    @Override
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> search(
             float[] queryEmbedding, int topK, SearchFilter filter) {
         Map<String, Object> body =

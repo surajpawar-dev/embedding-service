@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 @Monitored
@@ -161,5 +162,12 @@ public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
                 entity.getEmbeddingDimension(),
                 entity.getStatus(),
                 entity.getCreatedAt());
+    }
+
+    @Override
+    @Transactional
+    public void deleteByDocumentId(UUID documentId) {
+        statusRepository.deleteByDocumentId(documentId);
+        jobRepository.deleteByDocumentId(documentId);
     }
 }

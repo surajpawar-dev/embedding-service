@@ -15,6 +15,9 @@ public interface VectorStorePort {
 
     void deleteByDocumentIdAndModel(UUID documentId, String embeddingModel);
 
+    /** Removes every vector of a document, whatever model made it. */
+    void deleteByDocumentId(UUID documentId);
+
     List<ScoredEmbeddingVector> search(float[] queryEmbedding, int topK, SearchFilter filter);
 
     /** Full-text (BM25) search over chunk content, title and section. */

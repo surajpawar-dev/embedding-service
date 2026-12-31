@@ -79,4 +79,13 @@ class InMemoryVectorStoreAdapterTest {
                 .extracting(hit -> hit.vector().ownerId())
                 .containsOnly("user-1");
     }
+
+    @Test
+    void deletingADocumentKeepsTheOthers() {
+        store.deleteByDocumentId(documentId);
+
+        assertThat(store.findByChunkId(invoice.chunkId())).isEmpty();
+        assertThat(store.findByChunkId(policy.chunkId())).isEmpty();
+        assertThat(store.findByChunkId(other.chunkId())).isPresent();
+    }
 }

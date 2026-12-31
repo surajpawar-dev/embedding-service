@@ -112,4 +112,15 @@ public class InMemoryEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
                 .filter(response -> response.documentId().equals(documentId))
                 .count();
     }
+
+    @Override
+    public void deleteByDocumentId(UUID documentId) {
+        responsesByChunkId.values().removeIf(response -> response.documentId().equals(documentId));
+        jobsById.values().removeIf(job -> job.documentId().equals(documentId));
+        UUID latest = latestJobIdByDocumentId.remove(documentId);
+        if (latest != null) {
+            completedByJobId.remove(latest);
+            failedByJobId.remove(latest);
+        }
+    }
 }

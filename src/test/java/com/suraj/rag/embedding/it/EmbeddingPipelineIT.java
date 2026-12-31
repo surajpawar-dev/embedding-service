@@ -196,6 +196,41 @@ class EmbeddingPipelineIT {
     }
 
     @Test
+    void aDeletedDocumentLeavesTheSearchIndex() throws Exception {
+        UUID documentId = UUID.randomUUID();
+        UUID chunkId = ownedDocument(documentId, "user-1", "The rooftop garden opens on Fridays.");
+        embedThroughTheApi(documentId, 1);
+        assertThat(vectorStore.findByChunkId(chunkId)).isPresent();
+
+        String body =
+                mapper.writeValueAsString(
+                        Map.of(
+                                "documentId",
+                                documentId,
+                                "ownerId",
+                                "user-1",
+                                "deletedAt",
+                                Instant.now().toString()));
+        try (SqsClient sqs = ContainersSupport.sqs()) {
+            sqs.sendMessage(
+                    request ->
+                            request.queueUrl(
+                                            ContainersSupport.queueUrl(
+                                                    ContainersSupport.DOCUMENT_DELETED_QUEUE))
+                                    .messageBody(body));
+        }
+
+        await().atMost(Duration.ofSeconds(30))
+                .pollInterval(Duration.ofMillis(500))
+                .untilAsserted(
+                        () -> {
+                            assertThat(vectorStore.findByChunkId(chunkId)).isEmpty();
+                            assertThat(status(documentId).path("status").asText())
+                                    .isEqualTo("PENDING");
+                        });
+    }
+
+    @Test
     void aSearchWithoutAQuestionIsRejected() {
         ResponseEntity<String> response =
                 rest.postForEntity(EMBEDDINGS + "/search", Map.of("topK", 3), String.class);

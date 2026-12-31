@@ -35,6 +35,7 @@ import com.suraj.rag.embedding.port.inbound.CreateBatchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.DeleteEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.HandleChunksCreatedEventUseCase;
 import com.suraj.rag.embedding.port.inbound.QueryEmbeddingUseCase;
+import com.suraj.rag.embedding.port.inbound.RemoveDocumentEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.SearchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
@@ -88,6 +89,7 @@ class EmbeddingFlowTest {
     @Autowired private CreateBatchEmbeddingsUseCase batchUseCase;
     @Autowired private HandleChunksCreatedEventUseCase chunksCreatedUseCase;
     @Autowired private DeleteEmbeddingUseCase deleteUseCase;
+    @Autowired private RemoveDocumentEmbeddingsUseCase removeUseCase;
     @Autowired private QueryEmbeddingUseCase queryUseCase;
     @Autowired private SearchEmbeddingsUseCase searchUseCase;
     @Autowired private MockMvc mockMvc;
@@ -144,6 +146,24 @@ class EmbeddingFlowTest {
                                                 "leave policy", 2, List.of(documentId)))
                                 .matches())
                 .hasSize(2);
+    }
+
+    @Test
+    void aDeletedDocumentLosesItsVectorsAndRecords() {
+        startUseCase.start(documentId);
+
+        removeUseCase.removeDocument(documentId);
+        removeUseCase.removeDocument(documentId);
+
+        assertThat(queryUseCase.findByChunkId(chunks.getFirst().id())).isEmpty();
+        assertThat(queryUseCase.getDocumentStatus(documentId).totalChunks()).isZero();
+        assertThat(
+                        searchUseCase
+                                .search(
+                                        new EmbeddingSearchRequest(
+                                                "leave policy", 2, List.of(documentId)))
+                                .matches())
+                .isEmpty();
     }
 
     @Test

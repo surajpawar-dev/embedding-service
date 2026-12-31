@@ -49,6 +49,7 @@ final class ContainersSupport {
 
     static final String DOCUMENT_READY_QUEUE = "document-ready";
     static final String EMBEDDING_CREATED_QUEUE = "embedding-created";
+    static final String DOCUMENT_DELETED_QUEUE = "document-deleted";
 
     static {
         POSTGRES.start();
@@ -94,6 +95,7 @@ final class ContainersSupport {
         registry.add("aws.sqs.wait-time-seconds", () -> "1");
         registry.add("aws.sqs.retry-base-delay-seconds", () -> "1");
         registry.add("aws.sqs.document-ready-queue-url", () -> queueUrl(DOCUMENT_READY_QUEUE));
+        registry.add("aws.sqs.document-deleted-queue-url", () -> queueUrl(DOCUMENT_DELETED_QUEUE));
         registry.add(
                 "aws.sqs.embedding-created-queue-url", () -> queueUrl(EMBEDDING_CREATED_QUEUE));
         registry.add("app.ollama.base-url", OLLAMA::url);

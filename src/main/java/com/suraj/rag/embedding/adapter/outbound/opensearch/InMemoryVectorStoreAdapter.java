@@ -41,6 +41,11 @@ public class InMemoryVectorStoreAdapter implements VectorStorePort {
     }
 
     @Override
+    public void deleteByDocumentId(UUID documentId) {
+        vectorsByChunkId.values().removeIf(vector -> vector.documentId().equals(documentId));
+    }
+
+    @Override
     public void deleteByDocumentIdAndModel(UUID documentId, String embeddingModel) {
         vectorsByChunkId
                 .entrySet()

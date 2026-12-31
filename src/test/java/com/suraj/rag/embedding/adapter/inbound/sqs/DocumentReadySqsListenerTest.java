@@ -67,7 +67,7 @@ class DocumentReadySqsListenerTest {
         publisher = mock(EventPublisherPort.class);
         var sqs =
                 new AwsSqsProperties.Sqs(
-                        true, null, QUEUE, null, "created", null, 10, 0, 300, 10, 120, 5);
+                        true, null, QUEUE, null, "created", null, null, 10, 0, 300, 10, 120, 5);
         var embedding =
                 new EmbeddingProperties(
                         "mock", "nomic-embed-text", 768, 32, 1, 10, Duration.ofSeconds(5));

@@ -126,6 +126,7 @@ aws:
     listener-enabled: ${SQS_LISTENER_ENABLED:false}
     endpoint: ${AWS_SQS_ENDPOINT:}
     document-ready-queue-url: ${DOCUMENT_READY_QUEUE_URL:}
+    document-deleted-queue-url: ${DOCUMENT_DELETED_QUEUE_URL:}
     chunks-created-queue-url: ${CHUNKS_CREATED_QUEUE_URL:}
     embedding-created-queue-url: ${EMBEDDING_CREATED_QUEUE_URL:}
     dead-letter-queue-url: ${EMBEDDING_DLQ_URL:}

@@ -78,6 +78,7 @@ create a new index and embed the documents again.
 | `AWS_REGION` | optional (`us-east-1`) | **required** | Region of the queues |
 | `DOCUMENT_READY_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it reads |
 | `EMBEDDING_CREATED_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it writes |
+| `DOCUMENT_DELETED_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it reads deleted documents from, to remove their search entries |
 | `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` | optional | **required** | Job database |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | optional | **required** (from a secret) | Job database login |
 | `OPENSEARCH_ENDPOINT` | optional (`http://localhost:9200`) | **required** | OpenSearch address, `https://…` |
@@ -247,6 +248,7 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `DOCUMENT_READY_QUEUE_URL` | `http://localhost:4566/000000000000/document-ready` | Queue this service reads |
 | `EVENT_PUBLISHER_MODE` | `sqs` | `sqs`, or `logging` to only log the result |
 | `EMBEDDING_CREATED_QUEUE_URL` | `http://localhost:4566/000000000000/embedding-created` | Queue the result goes to |
+| `DOCUMENT_DELETED_QUEUE_URL` | `http://localhost:4566/000000000000/document-deleted` | Deleted documents; their vectors and job records are removed |
 | `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
 | `SQS_RETRY_BASE_DELAY_SECONDS` / `SQS_RETRY_MAX_DELAY_SECONDS` | `10` / `120` | Wait before a failed job is tried again: 10s, 20s, 40s, 80s, then 120s |
 | `SQS_MAX_RECEIVE_COUNT` | `5` | Attempts before giving up. Must match `maxReceiveCount` in the queue's redrive policy |

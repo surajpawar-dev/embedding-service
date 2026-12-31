@@ -22,7 +22,7 @@ class SqsPublishingTest {
         return new AwsSqsProperties(
                 "us-east-1",
                 new AwsSqsProperties.Sqs(
-                        false, null, null, null, queueUrl, null, 10, 20, 300, 10, 120, 5));
+                        false, null, null, null, queueUrl, null, null, 10, 20, 300, 10, 120, 5));
     }
 
     @Test

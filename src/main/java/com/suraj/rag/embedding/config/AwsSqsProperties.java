@@ -14,6 +14,7 @@ public record AwsSqsProperties(@NotBlank String region, Sqs sqs) {
             String documentReadyQueueUrl,
             String chunksCreatedQueueUrl,
             String embeddingCreatedQueueUrl,
+            String documentDeletedQueueUrl,
             String deadLetterQueueUrl,
             @Min(1) int maxMessages,
             @Min(0) int waitTimeSeconds,
