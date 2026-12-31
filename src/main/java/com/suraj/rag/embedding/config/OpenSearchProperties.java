@@ -18,5 +18,15 @@ public record OpenSearchProperties(
         @Valid Bootstrap bootstrap) {
     public record Bulk(@Min(1) int batchSize, @Min(1) int maxPayloadMb) {}
 
-    public record Bootstrap(boolean enabled, @NotBlank String indexName) {}
+    /**
+     * @param shards primary shards for a newly created index
+     * @param replicas replica shards for a newly created index (use 0 on a single-node cluster)
+     * @param refreshInterval refresh interval for a newly created index, for example {@code 1s}
+     */
+    public record Bootstrap(
+            boolean enabled,
+            @NotBlank String indexName,
+            @Min(1) Integer shards,
+            @Min(0) Integer replicas,
+            String refreshInterval) {}
 }

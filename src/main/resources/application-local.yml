@@ -1,6 +1,7 @@
 spring:
+  # Matches the embedding-db container from the root docker-compose.yml.
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:embedding}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5434}/${POSTGRES_DB:embedding}
     username: ${POSTGRES_USER:embedding}
     password: ${POSTGRES_PASSWORD:embedding}
 
@@ -14,15 +15,26 @@ opensearch:
   endpoint: ${OPENSEARCH_ENDPOINT:http://localhost:9200}
   username: ${OPENSEARCH_USERNAME:admin}
   password: ${OPENSEARCH_PASSWORD:admin}
+  bootstrap:
+    enabled: ${OPENSEARCH_BOOTSTRAP_ENABLED:true}
+    index-name: ${OPENSEARCH_INDEX_NAME:document_embeddings_v1}
+    # A local OpenSearch is a single node: no replicas, and new vectors are searchable quickly.
+    shards: ${OPENSEARCH_INDEX_SHARDS:1}
+    replicas: ${OPENSEARCH_INDEX_REPLICAS:0}
+    refresh-interval: ${OPENSEARCH_INDEX_REFRESH_INTERVAL:1s}
 
 aws:
   region: ${AWS_REGION:us-east-1}
   sqs:
     endpoint: ${AWS_SQS_ENDPOINT:http://localhost:4566}
-    listener-enabled: ${SQS_LISTENER_ENABLED:false}
+    listener-enabled: ${SQS_LISTENER_ENABLED:true}
     document-ready-queue-url: ${DOCUMENT_READY_QUEUE_URL:http://localhost:4566/000000000000/document-ready}
     embedding-created-queue-url: ${EMBEDDING_CREATED_QUEUE_URL:http://localhost:4566/000000000000/embedding-created}
 
 security:
   jwt:
     enabled: ${SECURITY_JWT_ENABLED:false}
+
+server:
+  # Host port when run outside Docker; docker-compose sets SERVER_PORT=8080 inside the container.
+  port: ${SERVER_PORT:8082}

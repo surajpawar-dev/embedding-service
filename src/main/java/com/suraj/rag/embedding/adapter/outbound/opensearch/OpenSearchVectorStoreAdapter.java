@@ -52,6 +52,19 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         if (vectors.isEmpty()) {
             return;
         }
+        int batchSize = Math.max(1, properties.bulk().batchSize());
+        for (int start = 0; start < vectors.size(); start += batchSize) {
+            boolean lastBatch = start + batchSize >= vectors.size();
+            bulkIndex(
+                    vectors.subList(start, Math.min(vectors.size(), start + batchSize)), lastBatch);
+        }
+    }
+
+    /**
+     * Sends one bulk request. The last batch waits for a refresh so the document is searchable as
+     * soon as the embedding-created event is published.
+     */
+    private void bulkIndex(List<EmbeddingVector> vectors, boolean waitForRefresh) {
         StringBuilder payload = new StringBuilder();
         for (EmbeddingVector vector : vectors) {
             appendBulkLine(
@@ -68,17 +81,28 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
             appendBulkLine(payload, toDocument(vector, true));
         }
         Request request = new Request("POST", "/_bulk");
-        request.addParameter("refresh", "false");
+        request.addParameter("refresh", waitForRefresh ? "wait_for" : "false");
         request.setJsonEntity(payload.toString());
         try {
             Response response = restClient.performRequest(request);
             JsonNode body = objectMapper.readTree(EntityUtils.toString(response.getEntity()));
             if (body.path("errors").asBoolean(false)) {
-                throw new VectorStoreException("OpenSearch bulk upsert reported item failures");
+                throw new VectorStoreException(
+                        "OpenSearch bulk upsert reported item failures: " + firstBulkError(body));
             }
         } catch (IOException exception) {
             throw new VectorStoreException("Failed to upsert vectors into OpenSearch", exception);
         }
+    }
+
+    private String firstBulkError(JsonNode body) {
+        for (JsonNode item : body.path("items")) {
+            JsonNode error = item.path("index").path("error");
+            if (!error.isMissingNode()) {
+                return error.path("type").asText() + " - " + error.path("reason").asText();
+            }
+        }
+        return "unknown";
     }
 
     @Override
@@ -147,28 +171,25 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                     "documentId",
                                     documentIds.stream().map(UUID::toString).toList())));
         }
+        // The filter sits inside the knn clause so OpenSearch filters while it searches
+        // (efficient filtering). As a post-filter it could drop every one of the k nearest
+        // neighbours and return nothing for a document-scoped question.
+        Map<String, Object> knnQuery =
+                Map.of(
+                        "vector",
+                        toList(queryEmbedding),
+                        "k",
+                        topK,
+                        "filter",
+                        Map.of("bool", Map.of("filter", filters)));
         Map<String, Object> body =
                 Map.of(
-                        "size", topK,
+                        "size",
+                        topK,
                         "query",
-                                Map.of(
-                                        "bool",
-                                        Map.of(
-                                                "filter",
-                                                filters,
-                                                "must",
-                                                List.of(
-                                                        Map.of(
-                                                                "knn",
-                                                                Map.of(
-                                                                        "embedding",
-                                                                        Map.of(
-                                                                                "vector",
-                                                                                toList(
-                                                                                        queryEmbedding),
-                                                                                "k",
-                                                                                topK)))))),
-                        "_source", Map.of("excludes", List.of("embedding")));
+                        Map.of("knn", Map.of("embedding", knnQuery)),
+                        "_source",
+                        Map.of("excludes", List.of("embedding")));
         return executeSearch(body).stream()
                 .map(hit -> new ScoredEmbeddingVector(hit.vector(), hit.score()))
                 .toList();
@@ -198,7 +219,8 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
     private void deleteByQuery(Map<String, Object> body, String errorMessage) {
         Request request = new Request("POST", "/" + properties.writeAlias() + "/_delete_by_query");
-        request.addParameter("refresh", "false");
+        request.addParameter("refresh", "true");
+        request.addParameter("conflicts", "proceed");
         request.setJsonEntity(toJson(body));
         try {
             restClient.performRequest(request);

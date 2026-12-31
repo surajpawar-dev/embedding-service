@@ -26,7 +26,7 @@ embedding:
   provider: ${EMBEDDING_PROVIDER:ollama}
   model: ${OLLAMA_EMBEDDING_MODEL:${EMBEDDING_MODEL:nomic-embed-text}}
   dimension: ${EMBEDDING_DIMENSION:768}
-  batch-size: ${EMBEDDING_BATCH_SIZE:128}
+  batch-size: ${EMBEDDING_BATCH_SIZE:32}
   workers: ${EMBEDDING_WORKERS:8}
   queue-capacity: ${EMBEDDING_QUEUE_CAPACITY:5000}
   timeout: ${EMBEDDING_TIMEOUT:30s}
@@ -42,7 +42,7 @@ app:
   ollama:
     base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
     embedding-model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
-    request-timeout: ${OLLAMA_REQUEST_TIMEOUT:PT30S}
+    request-timeout: ${OLLAMA_REQUEST_TIMEOUT:PT120S}
 
 vector-store:
   mode: ${VECTOR_STORE_MODE:opensearch}
@@ -65,6 +65,9 @@ opensearch:
   bootstrap:
     enabled: ${OPENSEARCH_BOOTSTRAP_ENABLED:true}
     index-name: ${OPENSEARCH_INDEX_NAME:document_embeddings_v1}
+    shards: ${OPENSEARCH_INDEX_SHARDS:3}
+    replicas: ${OPENSEARCH_INDEX_REPLICAS:1}
+    refresh-interval: ${OPENSEARCH_INDEX_REFRESH_INTERVAL:30s}
 
 aws:
   region: ${AWS_REGION:us-east-1}
