@@ -1,4 +1,4 @@
-package com.suraj.rag.embedding.adapter.outbound.outbox;
+package com.suraj.rag.embedding.platform.outbox;
 
 /** Where an outbox event stands. */
 public enum OutboxStatus {

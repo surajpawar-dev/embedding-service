@@ -1,11 +1,12 @@
-package com.suraj.rag.embedding.config;
+package com.suraj.rag.embedding.platform.config;
 
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-@Configuration
+/** One clock for the service, so time can be fixed in tests. */
+@Configuration(proxyBeanMethods = false)
 public class ClockConfig {
 
     @Bean

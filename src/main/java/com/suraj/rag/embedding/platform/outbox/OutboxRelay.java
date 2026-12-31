@@ -1,6 +1,5 @@
-package com.suraj.rag.embedding.adapter.outbound.outbox;
+package com.suraj.rag.embedding.platform.outbox;
 
-import com.suraj.rag.embedding.adapter.outbound.sqs.SqsMessageSender;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -9,7 +8,7 @@ import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -20,7 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * last attempt. Delivery is at least once, so consumers must tolerate a repeated event.
  */
 @Component
-@ConditionalOnExpression("'${event-publisher.mode:}' == 'sqs' and ${outbox.enabled:true}")
+@ConditionalOnProperty(prefix = "outbox", name = "enabled", havingValue = "true")
 public class OutboxRelay {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
@@ -29,7 +28,7 @@ public class OutboxRelay {
     private static final String METRIC_PENDING = "rag.outbox.pending";
 
     private final OutboxEventRepository repository;
-    private final SqsMessageSender sender;
+    private final MessageSender sender;
     private final OutboxProperties properties;
     private final TransactionTemplate transactions;
     private final Clock clock;
@@ -38,7 +37,7 @@ public class OutboxRelay {
 
     public OutboxRelay(
             OutboxEventRepository repository,
-            SqsMessageSender sender,
+            MessageSender sender,
             OutboxProperties properties,
             TransactionTemplate transactions,
             Clock clock,

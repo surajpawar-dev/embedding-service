@@ -1,16 +1,14 @@
-package com.suraj.rag.embedding.adapter.outbound.sqs;
+package com.suraj.rag.embedding.platform.outbox;
 
-import com.suraj.rag.embedding.platform.aop.Monitored;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 /** Sends one message to a queue. FIFO queues also get a group and a deduplication id. */
 @Component
-@Monitored
-@ConditionalOnProperty(prefix = "event-publisher", name = "mode", havingValue = "sqs")
-public class SqsMessageSender {
+@ConditionalOnBean(SqsClient.class)
+public class SqsMessageSender implements MessageSender {
 
     private static final String FIFO_SUFFIX = ".fifo";
 
@@ -20,6 +18,7 @@ public class SqsMessageSender {
         this.sqsClient = sqsClient;
     }
 
+    @Override
     public void send(String queueUrl, String body, String messageGroup, String deduplicationId) {
         SendMessageRequest.Builder request =
                 SendMessageRequest.builder().queueUrl(queueUrl).messageBody(body);

@@ -1,4 +1,4 @@
-package com.suraj.rag.embedding.adapter.outbound.outbox;
+package com.suraj.rag.embedding.platform.outbox;
 
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;

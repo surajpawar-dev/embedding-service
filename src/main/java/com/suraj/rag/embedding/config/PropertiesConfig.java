@@ -1,6 +1,6 @@
 package com.suraj.rag.embedding.config;
 
-import com.suraj.rag.embedding.adapter.outbound.outbox.OutboxProperties;
+import com.suraj.rag.embedding.platform.outbox.OutboxProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 

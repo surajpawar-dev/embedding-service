@@ -1,4 +1,4 @@
-package com.suraj.rag.embedding.adapter.outbound.outbox;
+package com.suraj.rag.embedding.platform.outbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.suraj.rag.embedding.adapter.outbound.sqs.SqsMessageSender;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -28,7 +27,7 @@ class OutboxRelayTest {
     private static final String QUEUE = "http://sqs/queue.fifo";
 
     private final OutboxEventRepository repository = mock(OutboxEventRepository.class);
-    private final SqsMessageSender sender = mock(SqsMessageSender.class);
+    private final MessageSender sender = mock(MessageSender.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private OutboxRelay relay;
 

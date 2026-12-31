@@ -13,6 +13,7 @@ import org.springframework.context.ApplicationContext;
                     + "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration,"
                     + "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration",
             "job-store.mode=in-memory",
+            "outbox.enabled=false",
             "vector-store.mode=in-memory",
             "event-publisher.mode=logging",
             "embedding.provider=mock",

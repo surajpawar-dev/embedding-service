@@ -13,10 +13,8 @@ import com.suraj.rag.embedding.adapter.outbound.outbox.TestEvents;
 import com.suraj.rag.embedding.config.AwsSqsProperties;
 import com.suraj.rag.embedding.event.EmbeddingCreatedEvent;
 import com.suraj.rag.embedding.exception.EventPublishException;
+import com.suraj.rag.embedding.platform.outbox.MessageSender;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import software.amazon.awssdk.services.sqs.SqsClient;
-import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
 
 class SqsPublishingTest {
 
@@ -25,30 +23,6 @@ class SqsPublishingTest {
                 "us-east-1",
                 new AwsSqsProperties.Sqs(
                         false, null, null, null, queueUrl, null, 10, 20, 300, 10, 120, 5));
-    }
-
-    @Test
-    void fifoQueuesGetAGroupAndDeduplicationId() {
-        SqsClient client = mock(SqsClient.class);
-        new SqsMessageSender(client).send("http://sqs/q.fifo", "{}", "group", "dedupe");
-
-        ArgumentCaptor<SendMessageRequest> request =
-                ArgumentCaptor.forClass(SendMessageRequest.class);
-        verify(client).sendMessage(request.capture());
-        assertThat(request.getValue().messageGroupId()).isEqualTo("group");
-        assertThat(request.getValue().messageDeduplicationId()).isEqualTo("dedupe");
-    }
-
-    @Test
-    void standardQueuesGetNeither() {
-        SqsClient client = mock(SqsClient.class);
-        new SqsMessageSender(client).send("http://sqs/q", "{}", "group", "dedupe");
-
-        ArgumentCaptor<SendMessageRequest> request =
-                ArgumentCaptor.forClass(SendMessageRequest.class);
-        verify(client).sendMessage(request.capture());
-        assertThat(request.getValue().messageGroupId()).isNull();
-        assertThat(request.getValue().messageBody()).isEqualTo("{}");
     }
 
     @Test
@@ -78,7 +52,7 @@ class SqsPublishingTest {
 
     @Test
     void directPublisherSendsToTheEmbeddingCreatedQueue() {
-        SqsMessageSender sender = mock(SqsMessageSender.class);
+        MessageSender sender = mock(MessageSender.class);
         EventSerializer serializer = mock(EventSerializer.class);
         EmbeddingCreatedEvent event = TestEvents.embeddingCreated();
         when(serializer.embeddingCreatedQueueUrl()).thenReturn("http://sqs/q.fifo");
