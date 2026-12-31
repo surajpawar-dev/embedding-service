@@ -23,6 +23,16 @@ public record SecurityProperties(
         if (jwkSetUri != null && !jwkSetUri.isBlank()) {
             return jwkSetUri;
         }
-        return issuerUri.replaceAll("/+$", "") + "/.well-known/jwks.json";
+        return stripTrailingSlashes(issuerUri) + JWKS_PATH;
+    }
+
+    private static final String JWKS_PATH = "/.well-known/jwks.json";
+
+    private static String stripTrailingSlashes(String uri) {
+        int end = uri.length();
+        while (end > 0 && uri.charAt(end - 1) == '/') {
+            end--;
+        }
+        return uri.substring(0, end);
     }
 }
