@@ -57,7 +57,7 @@ class OllamaEmbeddingGeneratorAdapterTest {
                                 .build());
         return new OllamaEmbeddingGeneratorAdapter(
                 restTemplate,
-                new OllamaProperties(BASE, "nomic-embed-text", Duration.ofSeconds(5), null),
+                new OllamaProperties(BASE, "nomic-embed-text", Duration.ofSeconds(5), "/api/embed"),
                 new EmbeddingProperties("ollama", "nomic-embed-text", 2, batchSize, 1, 1, null),
                 retries,
                 breakers);
@@ -92,13 +92,16 @@ class OllamaEmbeddingGeneratorAdapterTest {
     void wrongVectorCountOrEmptyVectorFails() {
         server.expect(times(2), requestTo(BASE + "/api/embed"))
                 .andRespond(withSuccess("{\"embeddings\":[]}", MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> adapter(4).embed(List.of("a"), null))
+        OllamaEmbeddingGeneratorAdapter first = adapter(4);
+        List<String> input = List.of("a");
+        assertThatThrownBy(() -> first.embed(input, null))
                 .isInstanceOf(EmbeddingGenerationException.class);
 
         server.reset();
         server.expect(times(2), requestTo(BASE + "/api/embed"))
                 .andRespond(withSuccess("{\"embeddings\":[[]]}", MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> adapter(4).embed(List.of("a"), null))
+        OllamaEmbeddingGeneratorAdapter second = adapter(4);
+        assertThatThrownBy(() -> second.embed(input, null))
                 .isInstanceOf(EmbeddingGenerationException.class);
     }
 
@@ -106,7 +109,9 @@ class OllamaEmbeddingGeneratorAdapterTest {
     void openCircuitFailsFastAsUnavailable() {
         breakers.circuitBreaker(ResilienceNames.EMBEDDING_PROVIDER).transitionToOpenState();
 
-        assertThatThrownBy(() -> adapter(4).embed(List.of("a"), null))
+        OllamaEmbeddingGeneratorAdapter adapter = adapter(4);
+        List<String> input = List.of("a");
+        assertThatThrownBy(() -> adapter.embed(input, null))
                 .isInstanceOf(EmbeddingGenerationException.class)
                 .hasMessageContaining("circuit breaker is open");
     }

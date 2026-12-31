@@ -11,11 +11,4 @@ public record OllamaProperties(
         @NotBlank String baseUrl,
         @NotBlank String embeddingModel,
         Duration requestTimeout,
-        String embedPath) {
-
-    private static final String DEFAULT_EMBED_PATH = "/api/embed";
-
-    public OllamaProperties {
-        embedPath = embedPath == null || embedPath.isBlank() ? DEFAULT_EMBED_PATH : embedPath;
-    }
-}
+        @NotBlank String embedPath) {}

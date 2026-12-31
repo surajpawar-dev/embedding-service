@@ -38,18 +38,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> handleApplication(
             ApplicationException exception, HttpServletRequest request) {
         ApiErrorCode code = exception.errorCode();
+        String codeName = code.name();
+        String path = request.getRequestURI();
         if (code.status().is5xxServerError()) {
-            log.error(
-                    "Request failed: code={} path={}",
-                    code.name(),
-                    request.getRequestURI(),
-                    exception);
+            log.error("Request failed: code={} path={}", codeName, path, exception);
         } else {
-            log.warn(
-                    "Request rejected: code={} path={} reason={}",
-                    code.name(),
-                    request.getRequestURI(),
-                    exception.getMessage());
+            String reason = exception.getMessage();
+            log.warn("Request rejected: code={} path={} reason={}", codeName, path, reason);
         }
         return respond(ProblemDetails.of(code, exception.getMessage(), request.getRequestURI()));
     }
@@ -136,12 +131,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     statusCode.value() == CommonErrorCode.VALIDATION_FAILED.status().value()
                             ? CommonErrorCode.VALIDATION_FAILED.name()
                             : ProblemDetails.codeFor(statusCode);
-            ProblemDetails.enrich(problem, code, pathOf(request));
-            log.warn(
-                    "Request rejected: code={} path={} reason={}",
-                    code,
-                    pathOf(request),
-                    problem.getDetail());
+            String path = pathOf(request);
+            String reason = problem.getDetail();
+            ProblemDetails.enrich(problem, code, path);
+            log.warn("Request rejected: code={} path={} reason={}", code, path, reason);
         }
         return super.createResponseEntity(body, headers, statusCode, request);
     }

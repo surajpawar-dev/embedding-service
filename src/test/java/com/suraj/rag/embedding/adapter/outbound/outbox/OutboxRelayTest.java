@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -95,7 +94,7 @@ class OutboxRelayTest {
 
     @Test
     void cleanUpRemovesSentEventsPastRetention() {
-        when(repository.deleteSentBefore(eq(OutboxStatus.SENT), eq(NOW.minus(Duration.ofDays(1)))))
+        when(repository.deleteSentBefore(OutboxStatus.SENT, NOW.minus(Duration.ofDays(1))))
                 .thenReturn(3);
 
         assertThat(relay.cleanUp()).isEqualTo(3);

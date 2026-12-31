@@ -22,22 +22,36 @@ public class AuditAspect {
     @Around("@annotation(audited)")
     public Object audit(ProceedingJoinPoint joinPoint, Audited audited) throws Throwable {
         String actor = currentActor();
+        String action = audited.action();
+        String failure = null;
         try {
-            Object result = joinPoint.proceed();
+            return joinPoint.proceed();
+        } catch (Exception | Error throwable) {
+            failure = throwable.getClass().getSimpleName();
+            throw throwable;
+        } finally {
+            writeAuditLine(action, actor, failure);
+        }
+    }
+
+    private static void writeAuditLine(String action, String actor, String failure) {
+        if (!audit.isInfoEnabled()) {
+            return;
+        }
+        String correlationId = CorrelationIds.current();
+        if (failure == null) {
             audit.info(
                     "action={} actor={} outcome=SUCCESS correlationId={}",
-                    audited.action(),
+                    action,
                     actor,
-                    CorrelationIds.current());
-            return result;
-        } catch (Throwable throwable) {
+                    correlationId);
+        } else {
             audit.info(
                     "action={} actor={} outcome=FAILURE error={} correlationId={}",
-                    audited.action(),
+                    action,
                     actor,
-                    throwable.getClass().getSimpleName(),
-                    CorrelationIds.current());
-            throw throwable;
+                    failure,
+                    correlationId);
         }
     }
 

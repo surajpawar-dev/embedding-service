@@ -18,8 +18,8 @@ public class HttpClientConfig {
             DocumentServiceProperties properties,
             ServiceTokenProvider serviceTokenProvider) {
         return builder.rootUri(properties.baseUrl())
-                .setConnectTimeout(properties.requestTimeout())
-                .setReadTimeout(properties.requestTimeout())
+                .connectTimeout(properties.requestTimeout())
+                .readTimeout(properties.requestTimeout())
                 .additionalInterceptors(
                         (request, body, execution) -> {
                             serviceTokenProvider
@@ -33,8 +33,8 @@ public class HttpClientConfig {
     @Bean
     RestTemplate ollamaRestTemplate(RestTemplateBuilder builder, OllamaProperties properties) {
         return builder.rootUri(properties.baseUrl())
-                .setConnectTimeout(properties.requestTimeout())
-                .setReadTimeout(properties.requestTimeout())
+                .connectTimeout(properties.requestTimeout())
+                .readTimeout(properties.requestTimeout())
                 .build();
     }
 }

@@ -8,9 +8,10 @@ import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.domain.FailureEntry;
 import com.suraj.rag.embedding.domain.FailureStage;
 import com.suraj.rag.embedding.domain.NewJob;
-import com.suraj.rag.embedding.exception.EmbeddingException;
+import com.suraj.rag.embedding.exception.ErrorCode;
 import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
 import com.suraj.rag.embedding.metrics.EmbeddingMetrics;
+import com.suraj.rag.embedding.platform.error.ApplicationException;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
 import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
 import com.suraj.rag.embedding.port.outbound.OperationalLogPort;
@@ -132,8 +133,9 @@ public class EmbeddingJobTracker {
     }
 
     static FailureStage stageOf(RuntimeException exception) {
-        return exception instanceof EmbeddingException embeddingException
-                ? embeddingException.stage()
+        return exception instanceof ApplicationException applicationException
+                        && applicationException.errorCode() instanceof ErrorCode code
+                ? code.stage()
                 : FailureStage.UNKNOWN;
     }
 }

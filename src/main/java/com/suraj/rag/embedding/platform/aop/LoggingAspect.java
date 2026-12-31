@@ -57,24 +57,18 @@ public class LoggingAspect {
         String type = joinPoint.getSignature().getDeclaringType().getSimpleName();
         String method = joinPoint.getSignature().getName();
         long start = System.nanoTime();
-        String outcome = SUCCESS;
+        boolean succeeded = false;
         try {
-            return joinPoint.proceed();
-        } catch (Throwable throwable) {
-            outcome = FAILURE;
-            log.debug(
-                    "Call failed: {}.{} error={}",
-                    type,
-                    method,
-                    throwable.getClass().getSimpleName());
-            throw throwable;
+            Object result = joinPoint.proceed();
+            succeeded = true;
+            return result;
         } finally {
             long elapsed = System.nanoTime() - start;
-            record(type, method, outcome, elapsed);
+            recordCall(type, method, succeeded ? SUCCESS : FAILURE, elapsed);
         }
     }
 
-    private void record(String type, String method, String outcome, long elapsedNanos) {
+    private void recordCall(String type, String method, String outcome, long elapsedNanos) {
         Timer.builder(TIMER_NAME)
                 .tag(TAG_CLASS, type)
                 .tag(TAG_METHOD, method)

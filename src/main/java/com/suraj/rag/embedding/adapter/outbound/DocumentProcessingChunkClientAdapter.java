@@ -27,10 +27,6 @@ import org.springframework.web.client.RestTemplate;
 @ConditionalOnProperty(prefix = "chunk-client", name = "mode", havingValue = "document-service")
 public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
 
-    private static final String DOCUMENT_PATH = "/documents/{documentId}";
-    private static final String CHUNK_PAGE_PATH =
-            "/documents/{documentId}/chunks?page={page}&size={size}";
-
     private static final ParameterizedTypeReference<PageResponse<ChunkResponse>> CHUNK_PAGE_TYPE =
             new ParameterizedTypeReference<>() {};
 
@@ -72,7 +68,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
     private DocumentResponse fetchDocumentMetadata(UUID documentId) {
         try {
             return documentServiceRestTemplate.getForObject(
-                    DOCUMENT_PATH, DocumentResponse.class, documentId);
+                    properties.documentPath(), DocumentResponse.class, documentId);
         } catch (RestClientException exception) {
             throw new ChunkFetchException(
                     "Failed to fetch document metadata from Document Processing Service",
@@ -84,7 +80,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
         try {
             ResponseEntity<PageResponse<ChunkResponse>> response =
                     documentServiceRestTemplate.exchange(
-                            CHUNK_PAGE_PATH,
+                            properties.chunksPath(),
                             HttpMethod.GET,
                             null,
                             CHUNK_PAGE_TYPE,

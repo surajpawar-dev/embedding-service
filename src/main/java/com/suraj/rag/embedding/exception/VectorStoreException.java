@@ -1,8 +1,8 @@
 package com.suraj.rag.embedding.exception;
 
-import com.suraj.rag.embedding.domain.FailureStage;
+import com.suraj.rag.embedding.platform.error.ApplicationException;
 
-public class VectorStoreException extends EmbeddingException {
+public class VectorStoreException extends ApplicationException {
 
     public VectorStoreException(String message) {
         super(ErrorCode.VECTOR_STORE_FAILED, message);
@@ -10,10 +10,5 @@ public class VectorStoreException extends EmbeddingException {
 
     public VectorStoreException(String message, Throwable cause) {
         super(ErrorCode.VECTOR_STORE_FAILED, message, cause);
-    }
-
-    @Override
-    public FailureStage stage() {
-        return FailureStage.OPENSEARCH;
     }
 }
