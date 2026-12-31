@@ -4,6 +4,8 @@ package com.suraj.rag.embedding.adapter.outbound.opensearch;
 final class OpenSearchFields {
 
     static final String BOOL = "bool";
+    static final String SHOULD = "should";
+    static final String MINIMUM_SHOULD_MATCH = "minimum_should_match";
     static final String COMBINATION = "combination";
     static final String FIELD_CHECKSUM = "checksum";
     static final String FIELD_CHUNK_ID = "chunkId";

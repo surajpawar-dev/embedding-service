@@ -291,6 +291,12 @@ them. Upload such a document again to make it searchable for its owner.
 
 An index created by an older version gets the new `ownerId` field at startup.
 
+A teammate can share a collection with you to read. When a search names documents, this service
+asks the processing service which of them you may read (`POST /documents/readable`), sending
+your own token so the answer is about you. Chunks of those documents are then returned along with
+your own. If that check fails, the search keeps to your own documents. Searches that name no
+documents only cover your own.
+
 ## Question cache
 
 Turn the cache on with Redis running:

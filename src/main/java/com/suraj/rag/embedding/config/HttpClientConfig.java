@@ -30,6 +30,19 @@ public class HttpClientConfig {
                 .build();
     }
 
+    /**
+     * Calls the processing service with no token of its own: the caller adds the person's token, so
+     * the processing service answers for that person.
+     */
+    @Bean
+    RestTemplate documentAccessRestTemplate(
+            RestTemplateBuilder builder, DocumentServiceProperties properties) {
+        return builder.rootUri(properties.baseUrl())
+                .connectTimeout(properties.requestTimeout())
+                .readTimeout(properties.requestTimeout())
+                .build();
+    }
+
     @Bean
     RestTemplate ollamaRestTemplate(RestTemplateBuilder builder, OllamaProperties properties) {
         return builder.rootUri(properties.baseUrl())

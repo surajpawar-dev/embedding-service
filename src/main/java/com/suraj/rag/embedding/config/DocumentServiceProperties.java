@@ -13,4 +13,5 @@ public record DocumentServiceProperties(
         @Min(1) int pageSize,
         Duration requestTimeout,
         @NotBlank String documentPath,
-        @NotBlank String chunksPath) {}
+        @NotBlank String chunksPath,
+        @NotBlank String readablePath) {}

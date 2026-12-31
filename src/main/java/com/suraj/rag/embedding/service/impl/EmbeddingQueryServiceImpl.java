@@ -15,6 +15,7 @@ import com.suraj.rag.embedding.metrics.EmbeddingMetrics;
 import com.suraj.rag.embedding.platform.security.Caller;
 import com.suraj.rag.embedding.port.inbound.QueryEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.SearchEmbeddingsUseCase;
+import com.suraj.rag.embedding.port.outbound.DocumentAccessPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
 import com.suraj.rag.embedding.port.outbound.QueryEmbeddingCachePort;
@@ -39,6 +40,7 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
     private final SearchProperties searchProperties;
     private final Caller caller;
     private final QueryEmbeddingCachePort queryEmbeddingCache;
+    private final DocumentAccessPort documentAccess;
 
     public EmbeddingQueryServiceImpl(
             EmbeddingJobStorePort jobStorePort,
@@ -49,7 +51,8 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
             EmbeddingMetrics metrics,
             SearchProperties searchProperties,
             Caller caller,
-            QueryEmbeddingCachePort queryEmbeddingCache) {
+            QueryEmbeddingCachePort queryEmbeddingCache,
+            DocumentAccessPort documentAccess) {
         this.jobStorePort = jobStorePort;
         this.statusPolicy = statusPolicy;
         this.embeddingGeneratorPort = embeddingGeneratorPort;
@@ -59,6 +62,7 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
         this.searchProperties = searchProperties;
         this.caller = caller;
         this.queryEmbeddingCache = queryEmbeddingCache;
+        this.documentAccess = documentAccess;
     }
 
     @Override
@@ -93,11 +97,7 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
                 request.keywordQuery() == null || request.keywordQuery().isBlank()
                         ? request.query()
                         : request.keywordQuery();
-        SearchFilter filter =
-                new SearchFilter(
-                        request.documentIds(),
-                        caller.ownerScope().orElse(null),
-                        embeddingProperties.model());
+        SearchFilter filter = filter(request.documentIds());
         float[] queryEmbedding = queryEmbedding(request.query());
         return new EmbeddingSearchResponse(
                 metrics
@@ -120,6 +120,21 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
                                                 metadata(match)))
                         .toList(),
                 mode.name());
+    }
+
+    /**
+     * A person searches their own documents. When the search names documents, those a teammate
+     * shared with them through a collection are searched as well.
+     */
+    private SearchFilter filter(List<UUID> documentIds) {
+        String owner = caller.ownerScope().orElse(null);
+        List<UUID> shared =
+                owner == null || documentIds == null || documentIds.isEmpty()
+                        ? List.of()
+                        : caller.personToken()
+                                .map(token -> documentAccess.readableDocuments(documentIds, token))
+                                .orElse(List.of());
+        return new SearchFilter(documentIds, owner, embeddingProperties.model(), shared);
     }
 
     private Map<String, Object> metadata(VectorStorePort.ScoredEmbeddingVector match) {

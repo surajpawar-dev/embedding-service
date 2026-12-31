@@ -15,7 +15,7 @@ public class SqsClientConfig {
         var builder =
                 SqsClient.builder()
                         .region(Region.of(properties.region()))
-                        .credentialsProvider(DefaultCredentialsProvider.create());
+                        .credentialsProvider(DefaultCredentialsProvider.builder().build());
 
         if (properties.sqs().endpoint() != null && !properties.sqs().endpoint().isBlank()) {
             builder.endpointOverride(URI.create(properties.sqs().endpoint()));

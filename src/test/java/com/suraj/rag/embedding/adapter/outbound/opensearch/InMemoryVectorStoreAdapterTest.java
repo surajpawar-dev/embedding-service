@@ -81,6 +81,24 @@ class InMemoryVectorStoreAdapterTest {
     }
 
     @Test
+    void documentsSharedWithTheCallerAreFoundAlongsideTheirOwn() {
+        EmbeddingVector mine = TestVectors.ownedVector(documentId, "user-1", "payroll", 1f, 1f);
+        EmbeddingVector shared =
+                TestVectors.ownedVector(otherDocumentId, "user-2", "payroll", 1f, 1f);
+        store.upsertAll(List.of(mine, shared));
+        SearchFilter withShared =
+                new SearchFilter(
+                        List.of(documentId, otherDocumentId),
+                        "user-1",
+                        MODEL,
+                        List.of(otherDocumentId));
+
+        assertThat(store.keywordSearch("payroll", 5, withShared))
+                .extracting(hit -> hit.vector().documentId())
+                .containsExactlyInAnyOrder(documentId, otherDocumentId);
+    }
+
+    @Test
     void deletingADocumentKeepsTheOthers() {
         store.deleteByDocumentId(documentId);
 

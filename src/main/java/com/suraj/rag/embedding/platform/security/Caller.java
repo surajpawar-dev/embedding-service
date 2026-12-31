@@ -36,6 +36,12 @@ public class Caller {
                 .map(t -> t.getToken().getSubject());
     }
 
+    /** The signed-in person's own token, when the caller is a person and not a service or admin. */
+    public Optional<String> personToken() {
+        return token().filter(token -> !seesEverything(roles(token)))
+                .map(token -> token.getToken().getTokenValue());
+    }
+
     /** Whether this caller may see a document that {@code ownerId} owns. */
     public boolean canSee(String ownerId) {
         return ownerScope().map(scope -> scope.equals(ownerId)).orElse(true);

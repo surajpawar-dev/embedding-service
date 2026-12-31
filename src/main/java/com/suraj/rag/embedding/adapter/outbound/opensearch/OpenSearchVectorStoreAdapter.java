@@ -313,6 +313,33 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                         filters(filter)));
     }
 
+    /**
+     * The caller's own documents, or, when teammates shared documents with them, those as well: a
+     * chunk passes if either clause matches.
+     */
+    private static Map<String, Object> ownerClause(SearchFilter filter) {
+        Map<String, Object> owned =
+                Map.of(
+                        OpenSearchFields.TERM,
+                        Map.of(OpenSearchFields.FIELD_OWNER_ID, filter.ownerId()));
+        if (filter.sharedDocumentIds().isEmpty()) {
+            return owned;
+        }
+        Map<String, Object> shared =
+                Map.of(
+                        OpenSearchFields.TERMS,
+                        Map.of(
+                                OpenSearchFields.FIELD_DOCUMENT_ID,
+                                filter.sharedDocumentIds().stream().map(UUID::toString).toList()));
+        return Map.of(
+                OpenSearchFields.BOOL,
+                Map.of(
+                        OpenSearchFields.SHOULD,
+                        List.of(owned, shared),
+                        OpenSearchFields.MINIMUM_SHOULD_MATCH,
+                        1));
+    }
+
     private List<Object> filters(SearchFilter filter) {
         List<Object> filters = new ArrayList<>();
         filters.add(
@@ -328,10 +355,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                     filter.documentIds().stream().map(UUID::toString).toList())));
         }
         if (filter.ownerId() != null) {
-            filters.add(
-                    Map.of(
-                            OpenSearchFields.TERM,
-                            Map.of(OpenSearchFields.FIELD_OWNER_ID, filter.ownerId())));
+            filters.add(ownerClause(filter));
         }
         return filters;
     }

@@ -39,6 +39,7 @@ import com.suraj.rag.embedding.port.inbound.RemoveDocumentEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.SearchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
+import com.suraj.rag.embedding.port.outbound.DocumentAccessPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
 import com.suraj.rag.embedding.port.outbound.QueryEmbeddingCachePort;
 import java.time.Instant;
@@ -84,6 +85,7 @@ class EmbeddingFlowTest {
     @MockitoBean private ChunkClientPort chunkClient;
     @MockitoSpyBean private EmbeddingGeneratorPort generator;
     @MockitoSpyBean private QueryEmbeddingCachePort queryCache;
+    @MockitoSpyBean private DocumentAccessPort documentAccess;
 
     @Autowired private StartDocumentEmbeddingUseCase startUseCase;
     @Autowired private CreateBatchEmbeddingsUseCase batchUseCase;
@@ -179,6 +181,26 @@ class EmbeddingFlowTest {
             assertThat(searchUseCase.search(request).matches()).isEmpty();
             signIn("user-1");
             assertThat(searchUseCase.search(request).matches()).hasSize(2);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void aTeammateSearchesADocumentSharedWithThem() {
+        chunks = chunks.stream().map(chunk -> ownedBy(chunk, "user-1")).toList();
+        when(chunkClient.fetchAllChunks(documentId)).thenReturn(chunks);
+        startUseCase.start(documentId);
+        EmbeddingSearchRequest request =
+                new EmbeddingSearchRequest("leave policy", 2, List.of(documentId));
+        doReturn(List.of(documentId))
+                .when(documentAccess)
+                .readableDocuments(List.of(documentId), "token");
+
+        try {
+            signIn("user-2");
+            assertThat(searchUseCase.search(request).matches()).hasSize(2);
+            verify(documentAccess).readableDocuments(List.of(documentId), "token");
         } finally {
             SecurityContextHolder.clearContext();
         }

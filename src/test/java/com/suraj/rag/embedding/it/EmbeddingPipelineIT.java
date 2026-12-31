@@ -196,6 +196,28 @@ class EmbeddingPipelineIT {
     }
 
     @Test
+    void openSearchFindsADocumentSharedWithTheCaller() throws Exception {
+        UUID documentId = UUID.randomUUID();
+        UUID chunkId = ownedDocument(documentId, "user-1", "Visitors sign in at the front desk.");
+        embedThroughTheApi(documentId, 1);
+        String model = embeddingProperties.model();
+        List<UUID> asked = List.of(documentId);
+
+        assertThat(
+                        vectorStore.keywordSearch(
+                                "front desk", 5, new SearchFilter(asked, "user-2", model)))
+                .isEmpty();
+        assertThat(
+                        vectorStore.hybridSearch(
+                                "front desk",
+                                vectorStore.findByChunkId(chunkId).orElseThrow().embedding(),
+                                5,
+                                new SearchFilter(asked, "user-2", model, asked)))
+                .extracting(hit -> hit.vector().chunkId())
+                .containsExactly(chunkId);
+    }
+
+    @Test
     void aDeletedDocumentLeavesTheSearchIndex() throws Exception {
         UUID documentId = UUID.randomUUID();
         UUID chunkId = ownedDocument(documentId, "user-1", "The rooftop garden opens on Fridays.");
