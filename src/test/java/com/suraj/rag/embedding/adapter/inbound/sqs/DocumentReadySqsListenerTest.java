@@ -16,7 +16,12 @@ import com.suraj.rag.embedding.event.EmbeddingCreatedEvent;
 import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,9 +43,25 @@ class DocumentReadySqsListenerTest {
     private StartDocumentEmbeddingUseCase useCase;
     private EventPublisherPort publisher;
     private DocumentReadySqsListener listener;
+    private final List<Observation.Context> observed = new ArrayList<>();
+    private final ObservationRegistry observations = ObservationRegistry.create();
 
     @BeforeEach
     void setUp() {
+        observations
+                .observationConfig()
+                .observationHandler(
+                        new ObservationHandler<>() {
+                            @Override
+                            public void onStop(Observation.Context context) {
+                                observed.add(context);
+                            }
+
+                            @Override
+                            public boolean supportsContext(Observation.Context context) {
+                                return true;
+                            }
+                        });
         sqsClient = mock(SqsClient.class);
         useCase = mock(StartDocumentEmbeddingUseCase.class);
         publisher = mock(EventPublisherPort.class);
@@ -59,7 +80,8 @@ class DocumentReadySqsListenerTest {
                         publisher,
                         new EmbeddingEventMapper(),
                         embedding,
-                        new SyncTaskExecutor());
+                        new SyncTaskExecutor(),
+                        observations);
     }
 
     @Test
@@ -69,6 +91,24 @@ class DocumentReadySqsListenerTest {
         verify(sqsClient).deleteMessage(any(DeleteMessageRequest.class));
         verify(sqsClient, never())
                 .changeMessageVisibility(any(ChangeMessageVisibilityRequest.class));
+    }
+
+    @Test
+    void eachMessageIsObservedWithItsQueueAndDocument() {
+        listener.handleMessage(QUEUE, message(1));
+
+        assertThat(observed).singleElement().satisfies(this::isTheDocumentReadyMessage);
+        assertThat(DocumentReadySqsListener.queueName("plain")).isEqualTo("plain");
+    }
+
+    private void isTheDocumentReadyMessage(Observation.Context context) {
+        assertThat(context.getName()).isEqualTo(DocumentReadySqsListener.OBSERVATION_NAME);
+        assertThat(context.getLowCardinalityKeyValue(DocumentReadySqsListener.QUEUE_TAG).getValue())
+                .isEqualTo("document-ready");
+        assertThat(
+                        context.getHighCardinalityKeyValue(DocumentReadySqsListener.DOCUMENT_ID_TAG)
+                                .getValue())
+                .isEqualTo(DOCUMENT_ID.toString());
     }
 
     @Test

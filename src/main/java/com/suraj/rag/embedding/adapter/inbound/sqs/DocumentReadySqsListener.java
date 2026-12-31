@@ -10,6 +10,8 @@ import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
 import com.suraj.rag.embedding.platform.PlatformConstants;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.UUID;
@@ -45,6 +47,13 @@ public class DocumentReadySqsListener {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentReadySqsListener.class);
     private static final int DEFAULT_RECEIVE_COUNT = 1;
+    private static final char PATH_SEPARATOR = '/';
+
+    /** Name of the timer and span recorded for each message. */
+    static final String OBSERVATION_NAME = "rag.sqs.message";
+
+    static final String QUEUE_TAG = "queue";
+    static final String DOCUMENT_ID_TAG = "document.id";
 
     private final SqsClient sqsClient;
     private final AwsSqsProperties properties;
@@ -54,6 +63,7 @@ public class DocumentReadySqsListener {
     private final EmbeddingEventMapper eventMapper;
     private final EmbeddingProperties embeddingProperties;
     private final TaskExecutor consumerExecutor;
+    private final ObservationRegistry observationRegistry;
     private final AtomicBoolean running = new AtomicBoolean(true);
 
     @SuppressWarnings("java:S107") // constructor injection of the listener's collaborators
@@ -65,7 +75,8 @@ public class DocumentReadySqsListener {
             EventPublisherPort eventPublisherPort,
             EmbeddingEventMapper eventMapper,
             EmbeddingProperties embeddingProperties,
-            @Qualifier(SqsConsumerConfig.CONSUMER_EXECUTOR) TaskExecutor consumerExecutor) {
+            @Qualifier(SqsConsumerConfig.CONSUMER_EXECUTOR) TaskExecutor consumerExecutor,
+            ObservationRegistry observationRegistry) {
         this.sqsClient = sqsClient;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -74,6 +85,7 @@ public class DocumentReadySqsListener {
         this.eventMapper = eventMapper;
         this.embeddingProperties = embeddingProperties;
         this.consumerExecutor = consumerExecutor;
+        this.observationRegistry = observationRegistry;
     }
 
     /** Stops taking new messages; the pool finishes the ones in hand. */
@@ -112,7 +124,18 @@ public class DocumentReadySqsListener {
         CompletableFuture.allOf(batch.toArray(CompletableFuture[]::new)).join();
     }
 
+    /** Handles one message inside its own span and timer, tagged with the queue it came from. */
     void handleMessage(String queueUrl, Message message) {
+        Observation.createNotStarted(OBSERVATION_NAME, observationRegistry)
+                .lowCardinalityKeyValue(QUEUE_TAG, queueName(queueUrl))
+                .observe(() -> handleObserved(queueUrl, message));
+    }
+
+    static String queueName(String queueUrl) {
+        return queueUrl.substring(queueUrl.lastIndexOf(PATH_SEPARATOR) + 1);
+    }
+
+    private void handleObserved(String queueUrl, Message message) {
         String messageId = message.messageId();
         DocumentReadyEvent event;
         try {
@@ -124,6 +147,10 @@ public class DocumentReadySqsListener {
                     exception);
             changeVisibility(queueUrl, message, 0);
             return;
+        }
+        Observation current = observationRegistry.getCurrentObservation();
+        if (current != null && event.documentId() != null) {
+            current.highCardinalityKeyValue(DOCUMENT_ID_TAG, event.documentId().toString());
         }
         MDC.put(
                 PlatformConstants.MDC_CORRELATION_ID,

@@ -211,6 +211,20 @@ query-cache:
   key-prefix: ${QUERY_CACHE_KEY_PREFIX:rag:query-embedding:}
 
 management:
+  observations:
+    enable:
+      # Login checks and the queue pollers' timers would otherwise start a trace every poll
+      "[spring.security]": false
+      "[tasks.scheduled]": false
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      # Spans are sent only when a collector is running, for example the observability compose profile
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${TRACING_EXPORT_ENABLED:false}
   health:
     # Redis is optional, so it only counts toward health while the cache is on
     redis:
@@ -225,6 +239,9 @@ management:
         enabled: true
       show-details: when-authorized
   metrics:
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
     tags:
       application: rag-embedding-service
 
