@@ -99,8 +99,17 @@ aws:
     max-receive-count: ${SQS_MAX_RECEIVE_COUNT:5}
 
 security:
+  # Login. When enabled, API calls need a token from rag-auth-service.
   jwt:
     enabled: ${SECURITY_JWT_ENABLED:false}
+    issuer-uri: ${SECURITY_JWT_ISSUER_URI:http://localhost:8084}
+    jwk-set-uri: ${SECURITY_JWT_JWK_SET_URI:}
+    audience: ${SECURITY_JWT_AUDIENCE:rag-platform}
+  # This service's account, used to read chunks from the processing service.
+  service-client:
+    token-uri: ${AUTH_TOKEN_URI:http://localhost:8084/oauth2/token}
+    client-id: ${AUTH_CLIENT_ID:embedding-service}
+    client-secret: ${AUTH_CLIENT_SECRET:}
 
 resilience4j:
   circuitbreaker:

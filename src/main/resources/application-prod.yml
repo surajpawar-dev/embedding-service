@@ -26,3 +26,7 @@ aws:
 security:
   jwt:
     enabled: ${SECURITY_JWT_ENABLED:true}
+    issuer-uri: ${SECURITY_JWT_ISSUER_URI}
+  service-client:
+    token-uri: ${AUTH_TOKEN_URI}
+    client-secret: ${AUTH_CLIENT_SECRET}

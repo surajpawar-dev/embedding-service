@@ -58,7 +58,7 @@ create for a shared environment.
 | Embedding model | `nomic-embed-text` (768 dimensions) | Not needed with `EMBEDDING_PROVIDER=mock`. For real vectors, `docker compose --profile ollama up -d` | An Ollama server reachable from the service, with the model pulled: `ollama pull nomic-embed-text` |
 | Processing service API | `GET /documents/{id}` and `/chunks` | Not needed with `CHUNK_CLIENT_MODE=local` | `rag-document-processing-service` on an internal address |
 | AWS credentials | none | `test` / `test` (LocalStack accepts anything) | An IAM role on the service |
-| JWT issuer | none | Off (`SECURITY_JWT_ENABLED=false`) | Your identity provider (Cognito, Keycloak, Auth0 …), on by default in `prod` |
+| Auth service | `rag-auth-service` | Off locally (`SECURITY_JWT_ENABLED=false`). The parent platform turns it on and runs the auth service on port 8084 | `rag-auth-service` on an internal address. Login is on by default in `prod` |
 
 Hybrid search also needs a search pipeline, `rag-hybrid-search`. The service creates it on
 startup. On Amazon OpenSearch Service, use version 2.19 or later and give the service's user
@@ -86,7 +86,8 @@ create a new index and embed the documents again.
 | `OLLAMA_BASE_URL` | optional (`http://localhost:11434`) | **required** | Ollama address |
 | `CHUNK_CLIENT_MODE` | `local` to run without the processing service | `document-service` (the default) | Where chunks come from |
 | `DOCUMENT_SERVICE_BASE_URL` | optional (`http://localhost:8081`) | **required** | Processing service address |
-| `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` | not needed | **required** while JWT is on | Your identity provider's issuer URL |
+| `SECURITY_JWT_ISSUER_URI` | not needed | **required** while login is on | The auth service's `AUTH_ISSUER`, for example `https://auth.internal.example.com` |
+| `AUTH_TOKEN_URI` / `AUTH_CLIENT_SECRET` | not needed | **required** while login is on | The auth service's `/oauth2/token` and the `embedding-service` secret (from a secret store) |
 | `AWS_SQS_ENDPOINT` | LocalStack URL | **leave empty** | Endpoint override, for LocalStack only |
 
 Everything else in [Configuration](#configuration) has a working default.
@@ -249,7 +250,30 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
 | `SQS_RETRY_BASE_DELAY_SECONDS` / `SQS_RETRY_MAX_DELAY_SECONDS` | `10` / `120` | Wait before a failed job is tried again: 10s, 20s, 40s, 80s, then 120s |
 | `SQS_MAX_RECEIVE_COUNT` | `5` | Attempts before giving up. Must match `maxReceiveCount` in the queue's redrive policy |
-| `SECURITY_JWT_ENABLED` | `false` (`true` in `prod`) | Require a JWT on the API |
+| `SECURITY_JWT_ENABLED` | `false` (`true` in `prod`) | Require a token from `rag-auth-service` on every API call. Health and API docs stay open |
+| `SECURITY_JWT_ISSUER_URI` | `http://localhost:8084` | Expected `iss` claim. Must equal `AUTH_ISSUER` on the auth service |
+| `SECURITY_JWT_JWK_SET_URI` | `<issuer>/.well-known/jwks.json` | Where the public keys are, when the issuer address is not reachable from this service (in Docker, `http://auth-service:8080/.well-known/jwks.json`) |
+| `SECURITY_JWT_AUDIENCE` | `rag-platform` | Expected `aud` claim |
+| `AUTH_TOKEN_URI` | `http://localhost:8084/oauth2/token` | Where this service gets its own token |
+| `AUTH_CLIENT_ID` / `AUTH_CLIENT_SECRET` | `embedding-service` / empty | This service's account on the auth service. With an empty secret, calls go out without a token |
+
+## Login
+
+With `SECURITY_JWT_ENABLED=true`, every API call needs `Authorization: Bearer <token>` with a
+token signed by `rag-auth-service`. Calls come from the query service (the person's token, passed on). Outgoing calls: Its own service token, to read chunks from the processing service.
+
+The service checks the signature against the auth service's public keys (fetched on the first
+request and cached, so startup does not wait for the auth service), the expiry, the issuer and
+the audience. Health checks, metrics and the API docs stay open.
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8084/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@rag.local","password":"admin12345"}' | jq -r .accessToken)
+```
+
+Then add `-H "Authorization: Bearer $TOKEN"` to the requests below. With login off (the local
+default) the requests work as they are.
 
 ## Test it
 
@@ -343,6 +367,8 @@ Search request:
 | Hybrid results look the same as vector results | Check the response's `mode`. Short questions with no rare words gain little from keyword search; codes, names and numbers gain the most |
 | Messages pile up in `document-ready-dlq` | Each failed five times. Look at the service log for the cause, then send them again |
 | `port is already allocated` from `docker compose up` | Another stack (the parent's, or another service's) uses the same ports. Stop it with `docker compose down` in that folder |
+| `401` on every call | Login is on and the token is missing, expired (15 minutes by default) or from another issuer. Sign in again, and check that `SECURITY_JWT_ISSUER_URI` and `SECURITY_JWT_AUDIENCE` match `AUTH_ISSUER` and `AUTH_AUDIENCE` on the auth service |
+| Job `FAILED` with `401` from the processing service | Login is on there but this service has no token. Set `AUTH_CLIENT_SECRET` to the `embedding-service` secret of the auth service |
 
 ## Higher environments
 
@@ -364,9 +390,10 @@ any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTG
   publishes a `FAILED` event so the processing service marks the document failed, and SQS moves
   the message to the dead-letter queue. The IAM permissions are under
   [Required configuration](#required-configuration).
-- **Security:** JWT validation is on in `prod`. Set
-  `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` to your identity provider, or turn it
-  off with `SECURITY_JWT_ENABLED=false` only inside a private network.
+- **Login:** on by default in `prod`. Set `SECURITY_JWT_ISSUER_URI` (and
+  `SECURITY_JWT_JWK_SET_URI` if the issuer address is not reachable from here) to
+  `rag-auth-service`, and `AUTH_CLIENT_SECRET` to this service's secret. Turn it off with
+  `SECURITY_JWT_ENABLED=false` only inside a private network.
 
 Watch embedding jobs completed and failed, Ollama latency, OpenSearch bulk latency, search
 latency and the dead-letter queue depth. Don't log chunk content or vectors.
