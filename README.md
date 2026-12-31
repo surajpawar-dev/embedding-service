@@ -49,7 +49,7 @@ Docker as well.
 Everything this service needs from outside, where it comes from on your machine, and what to
 create for a shared environment.
 
-| Resource | Default name | Locally | In AWS (dev, staging, prod) |
+| Resource | Default name | Locally | In AWS (dev, sit, uat, prod) |
 | --- | --- | --- | --- |
 | SQS queue, consumed | `document-ready` (+ `-dlq`) | Created by LocalStack's init script | Created with the processing service. This service reads it |
 | SQS queue, published | `embedding-created` (+ `-dlq`) | Created by the init script | Created with the processing service. This service writes it |
@@ -58,7 +58,7 @@ create for a shared environment.
 | Embedding model | `nomic-embed-text` (768 dimensions) | Not needed with `EMBEDDING_PROVIDER=mock`. For real vectors, `docker compose --profile ollama up -d` | An Ollama server reachable from the service, with the model pulled: `ollama pull nomic-embed-text` |
 | Processing service API | `GET /documents/{id}` and `/chunks` | Not needed with `CHUNK_CLIENT_MODE=local` | `rag-document-processing-service` on an internal address |
 | AWS credentials | none | `test` / `test` (LocalStack accepts anything) | An IAM role on the service |
-| Auth service | `rag-auth-service` | Off locally (`SECURITY_JWT_ENABLED=false`). The parent platform turns it on and runs the auth service on port 8084 | `rag-auth-service` on an internal address. Login is on by default in `prod` |
+| Auth service | `rag-auth-service` | Off locally (`SECURITY_JWT_ENABLED=false`). The parent platform turns it on and runs the auth service on port 8084 | `rag-auth-service` on an internal address. Login is on by default in dev, sit, uat and prod |
 
 Hybrid search also needs a search pipeline, `rag-hybrid-search`. The service creates it on
 startup. On Amazon OpenSearch Service, use version 2.19 or later and give the service's user
@@ -73,7 +73,7 @@ create a new index and embed the documents again.
 
 | Variable | Locally | In AWS | Meaning |
 | --- | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE` | optional (`local`) | **required**: `prod` | Picks the settings profile |
+| `SPRING_PROFILES_ACTIVE` | optional (`local`) | **required**: `dev`, `sit`, `uat` or `prod` | Picks the settings profile |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | **required**: `test` / `test` | not set (the IAM role is used) | AWS credentials |
 | `AWS_REGION` | optional (`us-east-1`) | **required** | Region of the queues |
 | `DOCUMENT_READY_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it reads |
@@ -212,13 +212,13 @@ it, the service logs a warning and merges the two lists itself, with the same re
 ## Configuration
 
 Settings live in `src/main/resources/application.yml`, with profile overrides in
-`application-local.yml` and `application-prod.yml`. Every setting can be overridden with an
+`application-local.yml`, `application-cloud.yml` (shared by dev, sit, uat and prod) and one small file per environment. Every setting can be overridden with an
 environment variable. Copy `.env.example` to `.env` for your own values and load it into your
 shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 
 | Variable | Default (`local` profile) | Purpose |
 | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE` | `local` | `local` for the local stack, `prod` for real AWS |
+| `SPRING_PROFILES_ACTIVE` | `local` | `local` for the local stack, `dev`, `sit`, `uat` or `prod` for a shared environment |
 | `SERVER_PORT` | `8082` | HTTP port |
 | `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` | `localhost` / `5434` / `embedding` | Job database |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `embedding` / `embedding` | Job database credentials |
@@ -250,7 +250,7 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
 | `SQS_RETRY_BASE_DELAY_SECONDS` / `SQS_RETRY_MAX_DELAY_SECONDS` | `10` / `120` | Wait before a failed job is tried again: 10s, 20s, 40s, 80s, then 120s |
 | `SQS_MAX_RECEIVE_COUNT` | `5` | Attempts before giving up. Must match `maxReceiveCount` in the queue's redrive policy |
-| `SECURITY_JWT_ENABLED` | `false` (`true` in `prod`) | Require a token from `rag-auth-service` on every API call. Health and API docs stay open |
+| `SECURITY_JWT_ENABLED` | `false` (`true` in dev, sit, uat and prod) | Require a token from `rag-auth-service` on every API call. Health and API docs stay open |
 | `SECURITY_JWT_ISSUER_URI` | `http://localhost:8084` | Expected `iss` claim. Must equal `AUTH_ISSUER` on the auth service |
 | `SECURITY_JWT_JWK_SET_URI` | `<issuer>/.well-known/jwks.json` | Where the public keys are, when the issuer address is not reachable from this service (in Docker, `http://auth-service:8080/.well-known/jwks.json`) |
 | `SECURITY_JWT_AUDIENCE` | `rag-platform` | Expected `aud` claim |
@@ -403,7 +403,7 @@ Search request:
 
 ## Higher environments
 
-Run with `SPRING_PROFILES_ACTIVE=prod`. That profile has no local defaults, so it fails fast when
+Run with `SPRING_PROFILES_ACTIVE` set to `dev`, `sit`, `uat` or `prod`. Each starts from the `cloud` profile and then reads its settings file from S3 (see `config/s3` in the platform repo). The `cloud` profile has no local defaults, so it fails fast when
 any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`,
 `POSTGRES_PASSWORD`, `DOCUMENT_SERVICE_BASE_URL`, `OLLAMA_BASE_URL`, `OPENSEARCH_ENDPOINT`,
 `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `AWS_REGION`, `DOCUMENT_READY_QUEUE_URL` and
@@ -421,7 +421,7 @@ any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTG
   publishes a `FAILED` event so the processing service marks the document failed, and SQS moves
   the message to the dead-letter queue. The IAM permissions are under
   [Required configuration](#required-configuration).
-- **Login:** on by default in `prod`. Set `SECURITY_JWT_ISSUER_URI` (and
+- **Login:** on by default in dev, sit, uat and prod. Set `SECURITY_JWT_ISSUER_URI` (and
   `SECURITY_JWT_JWK_SET_URI` if the issuer address is not reachable from here) to
   `rag-auth-service`, and `AUTH_CLIENT_SECRET` to this service's secret. Turn it off with
   `SECURITY_JWT_ENABLED=false` only inside a private network.

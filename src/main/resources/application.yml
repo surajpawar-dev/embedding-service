@@ -10,6 +10,12 @@ spring:
         enabled: false
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
+    # Every shared environment starts from the cloud profile
+    group:
+      dev: cloud
+      sit: cloud
+      uat: cloud
+      prod: cloud
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:embedding}
     username: ${POSTGRES_USER:embedding}
