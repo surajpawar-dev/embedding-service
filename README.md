@@ -332,13 +332,23 @@ You can also start a job without SQS: `curl -s -X POST http://localhost:8082/api
 ## Build, test and format
 
 ```bash
-./mvnw verify            # compile, unit tests and the format check
-./mvnw spotless:apply    # fix formatting (google-java-format, AOSP style)
+./mvnw verify                                  # format check, unit and integration tests, coverage gate
+./mvnw spotless:apply                          # fix formatting (google-java-format, AOSP style)
+./mvnw org.owasp:dependency-check-maven:check  # known-vulnerability scan (set NVD_API_KEY)
 ```
 
-Every pull request and every push to `main` runs the same `./mvnw verify` (tests and the
-formatting check) and a Docker image build on GitHub Actions (`.github/workflows/ci.yml`). Run
-`./mvnw spotless:apply` before you push if the formatting check fails.
+`verify` runs the integration tests with Testcontainers, so Docker must be running. It fails when
+coverage drops below 80% of lines or 65% of branches. The report is in `target/site/jacoco/`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`,
+`dev`, `sit`, `uat` and `prod`:
+
+- `verify`, an upload of the coverage report and a Docker image build
+- the dependency scan, which fails on a known vulnerability scored 7 or higher and also runs
+  every Monday. A checked finding that does not apply goes in `dependency-check-suppressions.xml`
+  with a note and a review date
+- a Sonar analysis, when the repository has a `SONAR_TOKEN` secret and a `SONAR_HOST_URL`
+  variable
 
 ## API
 
