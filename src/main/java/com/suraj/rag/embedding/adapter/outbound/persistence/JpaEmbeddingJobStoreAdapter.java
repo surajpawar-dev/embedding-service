@@ -2,6 +2,7 @@ package com.suraj.rag.embedding.adapter.outbound.persistence;
 
 import com.suraj.rag.embedding.domain.ChunkEmbedding;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
+import com.suraj.rag.embedding.domain.NewJob;
 import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.entity.EmbeddingJobEntity;
@@ -32,23 +33,19 @@ public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
     }
 
     @Override
-    public UUID createJob(
-            UUID documentId,
-            int totalChunks,
-            String embeddingModel,
-            int embeddingDimension,
-            String correlationId) {
+    public UUID createJob(NewJob newJob) {
         Instant now = Instant.now();
         EmbeddingJobEntity job = new EmbeddingJobEntity();
         job.setId(UUID.randomUUID());
-        job.setDocumentId(documentId);
-        job.setTotalChunks(totalChunks);
+        job.setDocumentId(newJob.documentId());
+        job.setTotalChunks(newJob.totalChunks());
         job.setCompletedChunks(0);
         job.setFailedChunks(0);
-        job.setEmbeddingModel(embeddingModel);
-        job.setEmbeddingDimension(embeddingDimension);
+        job.setEmbeddingModel(newJob.model());
+        job.setEmbeddingDimension(newJob.dimension());
+        job.setDocumentChecksum(newJob.documentChecksum());
         job.setStatus(EmbeddingStatus.RECEIVED);
-        job.setCorrelationId(correlationId);
+        job.setCorrelationId(newJob.correlationId());
         job.setCreatedAt(now);
         job.setUpdatedAt(now);
         return jobRepository.save(job).getId();
@@ -137,7 +134,7 @@ public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
                                         job.getId(),
                                         job.getDocumentId(),
                                         job.getTotalChunks(),
-                                        null,
+                                        job.getDocumentChecksum(),
                                         job.getEmbeddingModel(),
                                         job.getEmbeddingDimension(),
                                         job.getStatus(),

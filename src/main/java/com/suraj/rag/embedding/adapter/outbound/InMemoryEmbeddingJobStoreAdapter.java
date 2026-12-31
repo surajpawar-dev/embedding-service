@@ -2,6 +2,7 @@ package com.suraj.rag.embedding.adapter.outbound;
 
 import com.suraj.rag.embedding.domain.ChunkEmbedding;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
+import com.suraj.rag.embedding.domain.NewJob;
 import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
@@ -25,22 +26,18 @@ public class InMemoryEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
     private final Map<UUID, AtomicInteger> failedByJobId = new ConcurrentHashMap<>();
 
     @Override
-    public UUID createJob(
-            UUID documentId,
-            int totalChunks,
-            String embeddingModel,
-            int embeddingDimension,
-            String correlationId) {
+    public UUID createJob(NewJob newJob) {
         UUID jobId = UUID.randomUUID();
+        UUID documentId = newJob.documentId();
         jobsById.put(
                 jobId,
                 new DocumentEmbeddingResponse(
                         jobId,
                         documentId,
-                        totalChunks,
-                        null,
-                        embeddingModel,
-                        embeddingDimension,
+                        newJob.totalChunks(),
+                        newJob.documentChecksum(),
+                        newJob.model(),
+                        newJob.dimension(),
                         EmbeddingStatus.RECEIVED,
                         Instant.now()));
         latestJobIdByDocumentId.put(documentId, jobId);

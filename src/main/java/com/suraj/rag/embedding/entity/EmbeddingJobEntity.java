@@ -25,6 +25,7 @@ public class EmbeddingJobEntity {
     private EmbeddingStatus status;
 
     private String correlationId;
+    private String documentChecksum;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant completedAt;
@@ -91,6 +92,14 @@ public class EmbeddingJobEntity {
 
     public void setStatus(EmbeddingStatus status) {
         this.status = status;
+    }
+
+    public String getDocumentChecksum() {
+        return documentChecksum;
+    }
+
+    public void setDocumentChecksum(String documentChecksum) {
+        this.documentChecksum = documentChecksum;
     }
 
     public String getCorrelationId() {

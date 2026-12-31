@@ -64,12 +64,14 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
         long completed =
                 jobStorePort.countByDocumentIdAndStatus(documentId, EmbeddingStatus.COMPLETED);
         long failed = jobStorePort.countByDocumentIdAndStatus(documentId, EmbeddingStatus.FAILED);
-        return new StatusResponse(
-                documentId,
-                total,
-                completed,
-                failed,
-                statusPolicy.aggregate(total, completed, failed));
+        EmbeddingStatus status =
+                total == 0
+                        ? jobStorePort
+                                .findLatestByDocumentId(documentId)
+                                .map(job -> statusPolicy.ofJobWithoutChunks(job.status()))
+                                .orElse(EmbeddingStatus.PENDING)
+                        : statusPolicy.aggregate(total, completed, failed);
+        return new StatusResponse(documentId, total, completed, failed, status);
     }
 
     @Override

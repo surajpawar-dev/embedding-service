@@ -23,3 +23,9 @@ CREATE INDEX IF NOT EXISTS idx_outbox_events_sent_at ON outbox_events (sent_at);
 
 -- Retries are recorded in failure_logs; this table was never written.
 DROP TABLE IF EXISTS retry_logs;
+
+-- The checksum of the document version a job embedded, so a repeated document-ready message for
+-- the same version can be skipped.
+ALTER TABLE embedding_jobs ADD COLUMN IF NOT EXISTS document_checksum VARCHAR(128);
+CREATE INDEX IF NOT EXISTS idx_embedding_jobs_document_created
+    ON embedding_jobs (document_id, created_at DESC);

@@ -176,7 +176,8 @@ public class EmbeddingCommandServiceImpl
             String documentChecksum,
             boolean replaceExisting) {
         String correlationId = CorrelationIds.currentOrNew();
-        UUID jobId = jobTracker.start(documentId, chunks.size(), model, correlationId);
+        UUID jobId =
+                jobTracker.start(documentId, chunks.size(), model, documentChecksum, correlationId);
         try {
             List<float[]> embeddings =
                     metrics.recordOllama(

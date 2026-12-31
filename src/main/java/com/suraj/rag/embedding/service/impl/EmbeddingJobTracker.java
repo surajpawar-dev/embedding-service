@@ -7,6 +7,7 @@ import com.suraj.rag.embedding.domain.CompletedJob;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.domain.FailureEntry;
 import com.suraj.rag.embedding.domain.FailureStage;
+import com.suraj.rag.embedding.domain.NewJob;
 import com.suraj.rag.embedding.exception.EmbeddingException;
 import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
 import com.suraj.rag.embedding.metrics.EmbeddingMetrics;
@@ -55,14 +56,21 @@ public class EmbeddingJobTracker {
         this.transactions = transactions.getIfAvailable(TransactionOperations::withoutTransaction);
     }
 
-    public UUID start(UUID documentId, int chunkCount, String model, String correlationId) {
+    public UUID start(
+            UUID documentId,
+            int chunkCount,
+            String model,
+            String documentChecksum,
+            String correlationId) {
         UUID jobId =
                 jobStorePort.createJob(
-                        documentId,
-                        chunkCount,
-                        model,
-                        embeddingProperties.dimension(),
-                        correlationId);
+                        new NewJob(
+                                documentId,
+                                chunkCount,
+                                model,
+                                embeddingProperties.dimension(),
+                                documentChecksum,
+                                correlationId));
         operationalLogPort.audit(
                 new AuditEntry(
                         jobId,

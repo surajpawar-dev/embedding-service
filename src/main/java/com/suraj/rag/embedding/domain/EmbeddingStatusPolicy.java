@@ -20,4 +20,15 @@ public class EmbeddingStatusPolicy {
         }
         return EmbeddingStatus.PROCESSING;
     }
+
+    /**
+     * Status of a document whose latest job has no chunk rows: a job that failed before any chunk
+     * was stored is FAILED, a finished one is READY, one still running is PROCESSING.
+     */
+    public EmbeddingStatus ofJobWithoutChunks(EmbeddingStatus jobStatus) {
+        return switch (jobStatus) {
+            case FAILED, READY -> jobStatus;
+            default -> EmbeddingStatus.PROCESSING;
+        };
+    }
 }
