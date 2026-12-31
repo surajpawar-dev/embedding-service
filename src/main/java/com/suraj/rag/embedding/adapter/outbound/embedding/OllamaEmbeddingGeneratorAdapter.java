@@ -2,12 +2,19 @@ package com.suraj.rag.embedding.adapter.outbound.embedding;
 
 import com.suraj.rag.embedding.config.EmbeddingProperties;
 import com.suraj.rag.embedding.config.OllamaProperties;
+import com.suraj.rag.embedding.config.ResilienceNames;
 import com.suraj.rag.embedding.exception.EmbeddingGenerationException;
+import com.suraj.rag.embedding.platform.aop.Monitored;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryRegistry;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -19,29 +26,28 @@ import org.springframework.web.client.RestTemplate;
  * so one slow or failed call does not repeat work that already succeeded.
  */
 @Component
+@Monitored
 @ConditionalOnProperty(prefix = "embedding", name = "provider", havingValue = "ollama")
 public class OllamaEmbeddingGeneratorAdapter implements EmbeddingGeneratorPort {
-
-    private static final String EMBED_PATH = "/api/embed";
 
     private final RestTemplate ollamaRestTemplate;
     private final OllamaProperties properties;
     private final EmbeddingProperties embeddingProperties;
-    private final RetryTemplate retryTemplate;
+    private final Retry retry;
+    private final CircuitBreaker circuitBreaker;
 
     public OllamaEmbeddingGeneratorAdapter(
             RestTemplate ollamaRestTemplate,
             OllamaProperties properties,
-            EmbeddingProperties embeddingProperties) {
+            EmbeddingProperties embeddingProperties,
+            RetryRegistry retryRegistry,
+            CircuitBreakerRegistry circuitBreakerRegistry) {
         this.ollamaRestTemplate = ollamaRestTemplate;
         this.properties = properties;
         this.embeddingProperties = embeddingProperties;
-        this.retryTemplate =
-                RetryTemplate.builder()
-                        .maxAttempts(3)
-                        .exponentialBackoff(1000, 2.0, 10000)
-                        .retryOn(EmbeddingGenerationException.class)
-                        .build();
+        this.retry = retryRegistry.retry(ResilienceNames.EMBEDDING_PROVIDER);
+        this.circuitBreaker =
+                circuitBreakerRegistry.circuitBreaker(ResilienceNames.EMBEDDING_PROVIDER);
     }
 
     @Override
@@ -52,16 +58,28 @@ public class OllamaEmbeddingGeneratorAdapter implements EmbeddingGeneratorPort {
         List<float[]> vectors = new ArrayList<>(inputs.size());
         for (int start = 0; start < inputs.size(); start += batchSize) {
             List<String> batch = inputs.subList(start, Math.min(inputs.size(), start + batchSize));
-            vectors.addAll(retryTemplate.execute(context -> embedBatch(batch, resolvedModel)));
+            vectors.addAll(protectedCall(() -> embedBatch(batch, resolvedModel)));
         }
         return vectors;
+    }
+
+    /** Each batch is retried on its own and counts toward the provider's circuit breaker. */
+    private List<float[]> protectedCall(Supplier<List<float[]>> call) {
+        try {
+            return Retry.decorateSupplier(
+                            retry, CircuitBreaker.decorateSupplier(circuitBreaker, call))
+                    .get();
+        } catch (CallNotPermittedException exception) {
+            throw new EmbeddingGenerationException(
+                    "Embedding provider is unavailable, circuit breaker is open", exception);
+        }
     }
 
     private List<float[]> embedBatch(List<String> batch, String model) {
         try {
             OllamaEmbedResponse response =
                     ollamaRestTemplate.postForObject(
-                            EMBED_PATH,
+                            properties.embedPath(),
                             new OllamaEmbedRequest(model, batch, true),
                             OllamaEmbedResponse.class);
             if (response == null

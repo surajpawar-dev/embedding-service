@@ -1,11 +1,15 @@
 package com.suraj.rag.embedding.adapter.outbound;
 
 import com.suraj.rag.embedding.config.DocumentServiceProperties;
+import com.suraj.rag.embedding.config.ResilienceNames;
 import com.suraj.rag.embedding.dto.ChunkResponse;
 import com.suraj.rag.embedding.dto.DocumentResponse;
 import com.suraj.rag.embedding.dto.PageResponse;
 import com.suraj.rag.embedding.exception.ChunkFetchException;
+import com.suraj.rag.embedding.platform.aop.Monitored;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -13,15 +17,19 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
-import org.springframework.retry.annotation.Backoff;
-import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 @Component
+@Monitored
+@CircuitBreaker(name = ResilienceNames.PROCESSING_SERVICE)
 @ConditionalOnProperty(prefix = "chunk-client", name = "mode", havingValue = "document-service")
 public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
+
+    private static final String DOCUMENT_PATH = "/documents/{documentId}";
+    private static final String CHUNK_PAGE_PATH =
+            "/documents/{documentId}/chunks?page={page}&size={size}";
 
     private static final ParameterizedTypeReference<PageResponse<ChunkResponse>> CHUNK_PAGE_TYPE =
             new ParameterizedTypeReference<>() {};
@@ -36,10 +44,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
     }
 
     @Override
-    @Retryable(
-            retryFor = ChunkFetchException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.PROCESSING_SERVICE)
     public List<ChunkResponse> fetchChunks(UUID documentId, List<UUID> chunkIds) {
         return fetchAllChunks(documentId).stream()
                 .filter(chunk -> chunkIds.contains(chunk.id()))
@@ -47,10 +52,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
     }
 
     @Override
-    @Retryable(
-            retryFor = ChunkFetchException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.PROCESSING_SERVICE)
     public List<ChunkResponse> fetchAllChunks(UUID documentId) {
         fetchDocumentMetadata(documentId);
         List<ChunkResponse> chunks = new ArrayList<>();
@@ -70,7 +72,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
     private DocumentResponse fetchDocumentMetadata(UUID documentId) {
         try {
             return documentServiceRestTemplate.getForObject(
-                    "/documents/{documentId}", DocumentResponse.class, documentId);
+                    DOCUMENT_PATH, DocumentResponse.class, documentId);
         } catch (RestClientException exception) {
             throw new ChunkFetchException(
                     "Failed to fetch document metadata from Document Processing Service",
@@ -82,7 +84,7 @@ public class DocumentProcessingChunkClientAdapter implements ChunkClientPort {
         try {
             ResponseEntity<PageResponse<ChunkResponse>> response =
                     documentServiceRestTemplate.exchange(
-                            "/documents/{documentId}/chunks?page={page}&size={size}",
+                            CHUNK_PAGE_PATH,
                             HttpMethod.GET,
                             null,
                             CHUNK_PAGE_TYPE,

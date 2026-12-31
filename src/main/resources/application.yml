@@ -1,6 +1,13 @@
 spring:
   application:
     name: rag-embedding-service
+  cloud:
+    aws:
+      region:
+        static: ${AWS_REGION:us-east-1}
+      # S3 is only used to load settings at startup (see the env profiles), not at runtime.
+      s3:
+        enabled: false
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
@@ -64,10 +71,25 @@ event-publisher:
 job-store:
   mode: ${JOB_STORE_MODE:jpa}
 
+# Events are saved with the job in one transaction and sent to SQS from the outbox table.
+# Needs the jpa job store; turn off with the in-memory store.
+outbox:
+  enabled: ${OUTBOX_ENABLED:true}
+  poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:1000}
+  batch-size: ${OUTBOX_BATCH_SIZE:50}
+  max-attempts: ${OUTBOX_MAX_ATTEMPTS:10}
+  retry-delay: ${OUTBOX_RETRY_DELAY:5s}
+  max-retry-delay: ${OUTBOX_MAX_RETRY_DELAY:10m}
+  retention: ${OUTBOX_RETENTION:7d}
+  cleanup-cron: ${OUTBOX_CLEANUP_CRON:0 30 3 * * *}
+
 opensearch:
   endpoint: ${OPENSEARCH_ENDPOINT:http://localhost:9200}
   username: ${OPENSEARCH_USERNAME:admin}
   password: ${OPENSEARCH_PASSWORD:admin}
+  timeouts:
+    connect: ${OPENSEARCH_CONNECT_TIMEOUT:5s}
+    socket: ${OPENSEARCH_SOCKET_TIMEOUT:30s}
   read-alias: ${OPENSEARCH_READ_ALIAS:document_embeddings_read}
   write-alias: ${OPENSEARCH_WRITE_ALIAS:document_embeddings_write}
   bulk:
@@ -111,27 +133,79 @@ security:
     client-id: ${AUTH_CLIENT_ID:embedding-service}
     client-secret: ${AUTH_CLIENT_SECRET:}
 
+# Retries for calls that are safe to repeat, and circuit breakers that stop calling a dependency
+# that keeps failing. Request timeouts are set on each HTTP client.
 resilience4j:
   circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        minimum-number-of-calls: 10
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        register-health-indicator: true
     instances:
       embeddingProvider:
         sliding-window-size: 50
         failure-rate-threshold: 50
         wait-duration-in-open-state: 30s
+        record-exceptions:
+          - com.suraj.rag.embedding.exception.EmbeddingGenerationException
       openSearch:
         sliding-window-size: 100
         failure-rate-threshold: 40
         wait-duration-in-open-state: 20s
+        record-exceptions:
+          - com.suraj.rag.embedding.exception.VectorStoreException
+      processingService:
+        sliding-window-size: 50
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        record-exceptions:
+          - com.suraj.rag.embedding.exception.ChunkFetchException
+  retry:
+    configs:
+      default:
+        max-attempts: 3
+        wait-duration: 1s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        exponential-max-wait-duration: 10s
+    instances:
+      embeddingProvider:
+        retry-exceptions:
+          - com.suraj.rag.embedding.exception.EmbeddingGenerationException
+      openSearch:
+        retry-exceptions:
+          - com.suraj.rag.embedding.exception.VectorStoreException
+      processingService:
+        retry-exceptions:
+          - com.suraj.rag.embedding.exception.ChunkFetchException
+      sqs:
+        retry-exceptions:
+          - software.amazon.awssdk.services.sqs.model.SqsException
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+      show-details: when-authorized
   metrics:
     tags:
       application: rag-embedding-service
+
+platform:
+  logging:
+    aspect-enabled: ${PLATFORM_LOGGING_ASPECT_ENABLED:true}
+    slow-threshold: ${PLATFORM_LOGGING_SLOW_THRESHOLD:1s}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  api:
+    title: Embedding service API
+    description: Embeds document chunks and runs vector and hybrid search.
+    version: v1

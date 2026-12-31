@@ -1,13 +1,19 @@
 package com.suraj.rag.embedding.exception;
 
-import org.springframework.http.HttpStatus;
+import com.suraj.rag.embedding.domain.FailureStage;
 
 public class ChunkFetchException extends EmbeddingException {
+
     public ChunkFetchException(String message) {
-        super(ErrorCode.CHUNK_FETCH_FAILED, HttpStatus.BAD_GATEWAY, message);
+        super(ErrorCode.CHUNK_FETCH_FAILED, message);
     }
 
     public ChunkFetchException(String message, Throwable cause) {
-        super(ErrorCode.CHUNK_FETCH_FAILED, HttpStatus.BAD_GATEWAY, message, cause);
+        super(ErrorCode.CHUNK_FETCH_FAILED, message, cause);
+    }
+
+    @Override
+    public FailureStage stage() {
+        return FailureStage.FETCH_CHUNK;
     }
 }

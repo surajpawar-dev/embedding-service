@@ -1,67 +1,35 @@
 package com.suraj.rag.embedding.adapter.outbound.sqs;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.suraj.rag.embedding.config.AwsSqsProperties;
+import com.suraj.rag.embedding.config.ResilienceNames;
 import com.suraj.rag.embedding.event.EmbeddingCreatedEvent;
-import com.suraj.rag.embedding.exception.EmbeddingException;
-import com.suraj.rag.embedding.exception.ErrorCode;
 import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpStatus;
-import org.springframework.retry.annotation.Backoff;
-import org.springframework.retry.annotation.Retryable;
+import io.github.resilience4j.retry.annotation.Retry;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
-import software.amazon.awssdk.services.sqs.SqsClient;
-import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
-import software.amazon.awssdk.services.sqs.model.SqsException;
 
+/**
+ * Sends events straight to SQS. Used only when the outbox is turned off, for example with the
+ * in-memory job store, which has no database to keep an outbox in.
+ */
 @Component
-@ConditionalOnProperty(prefix = "event-publisher", name = "mode", havingValue = "sqs")
+@ConditionalOnExpression("'${event-publisher.mode:}' == 'sqs' and !${outbox.enabled:true}")
 public class SqsEventPublisherAdapter implements EventPublisherPort {
 
-    private final SqsClient sqsClient;
-    private final AwsSqsProperties properties;
-    private final ObjectMapper objectMapper;
+    private final SqsMessageSender sender;
+    private final EventSerializer serializer;
 
-    public SqsEventPublisherAdapter(
-            SqsClient sqsClient, AwsSqsProperties properties, ObjectMapper objectMapper) {
-        this.sqsClient = sqsClient;
-        this.properties = properties;
-        this.objectMapper = objectMapper;
+    public SqsEventPublisherAdapter(SqsMessageSender sender, EventSerializer serializer) {
+        this.sender = sender;
+        this.serializer = serializer;
     }
 
     @Override
-    @Retryable(
-            retryFor = SqsException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.SQS)
     public void publish(EmbeddingCreatedEvent event) {
-        String queueUrl = properties.sqs().embeddingCreatedQueueUrl();
-        if (queueUrl == null || queueUrl.isBlank()) {
-            throw new EmbeddingException(
-                    ErrorCode.EVENT_PUBLISH_FAILED,
-                    HttpStatus.INTERNAL_SERVER_ERROR,
-                    "EMBEDDING_CREATED_QUEUE_URL must be configured when event-publisher.mode=sqs");
-        }
-        SendMessageRequest.Builder request =
-                SendMessageRequest.builder().queueUrl(queueUrl).messageBody(toJson(event));
-        if (queueUrl.endsWith(".fifo")) {
-            request.messageGroupId(event.documentId().toString())
-                    .messageDeduplicationId(event.embeddingJobId().toString());
-        }
-        sqsClient.sendMessage(request.build());
-    }
-
-    private String toJson(EmbeddingCreatedEvent event) {
-        try {
-            return objectMapper.writeValueAsString(event);
-        } catch (JsonProcessingException exception) {
-            throw new EmbeddingException(
-                    ErrorCode.EVENT_PUBLISH_FAILED,
-                    HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Failed to serialize embedding-created event",
-                    exception);
-        }
+        sender.send(
+                serializer.embeddingCreatedQueueUrl(),
+                serializer.toJson(event),
+                event.documentId().toString(),
+                event.embeddingJobId().toString());
     }
 }

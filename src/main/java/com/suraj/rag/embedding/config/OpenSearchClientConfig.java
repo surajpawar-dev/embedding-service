@@ -20,6 +20,12 @@ public class OpenSearchClientConfig {
                 AuthScope.ANY,
                 new UsernamePasswordCredentials(properties.username(), properties.password()));
         return RestClient.builder(HttpHost.create(properties.endpoint()))
+                .setRequestConfigCallback(
+                        request ->
+                                request.setConnectTimeout(
+                                                (int) properties.timeouts().connect().toMillis())
+                                        .setSocketTimeout(
+                                                (int) properties.timeouts().socket().toMillis()))
                 .setHttpClientConfigCallback(
                         builder -> builder.setDefaultCredentialsProvider(credentialsProvider))
                 .build();

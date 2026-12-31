@@ -1,5 +1,6 @@
 package com.suraj.rag.embedding.config;
 
+import com.suraj.rag.embedding.adapter.outbound.outbox.OutboxProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -11,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
     OpenSearchProperties.class,
     AwsSqsProperties.class,
     SecurityProperties.class,
-    SearchProperties.class
+    SearchProperties.class,
+    OutboxProperties.class
 })
 public class PropertiesConfig {}

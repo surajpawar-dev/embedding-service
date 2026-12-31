@@ -42,15 +42,19 @@ public class OpenSearchIndexBootstrapper implements ApplicationRunner {
         if (indexExists()) {
             return;
         }
-        Request request = new Request("PUT", "/" + properties.bootstrap().indexName());
+        Request request =
+                new Request(OpenSearchFields.PUT, "/" + properties.bootstrap().indexName());
         request.setJsonEntity(indexDefinition());
         try {
             restClient.performRequest(request);
+            String indexName = properties.bootstrap().indexName();
+            String readAlias = properties.readAlias();
+            String writeAlias = properties.writeAlias();
             log.info(
                     "Created OpenSearch vector index {} with aliases {} and {}",
-                    properties.bootstrap().indexName(),
-                    properties.readAlias(),
-                    properties.writeAlias());
+                    indexName,
+                    readAlias,
+                    writeAlias);
         } catch (IOException exception) {
             throw new VectorStoreException("Failed to create OpenSearch vector index", exception);
         }
@@ -92,7 +96,8 @@ public class OpenSearchIndexBootstrapper implements ApplicationRunner {
                     (ObjectNode)
                             objectMapper.readTree(
                                     resource.getContentAsString(StandardCharsets.UTF_8));
-            ObjectNode index = (ObjectNode) definition.path("settings").path("index");
+            ObjectNode index =
+                    (ObjectNode) definition.path("settings").path(OpenSearchFields.INDEX);
             OpenSearchProperties.Bootstrap bootstrap = properties.bootstrap();
             if (bootstrap.shards() != null) {
                 index.put("number_of_shards", bootstrap.shards());

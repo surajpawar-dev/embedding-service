@@ -5,10 +5,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.suraj.rag.embedding.config.OpenSearchProperties;
+import com.suraj.rag.embedding.config.ResilienceNames;
 import com.suraj.rag.embedding.config.SearchProperties;
 import com.suraj.rag.embedding.domain.EmbeddingVector;
 import com.suraj.rag.embedding.exception.VectorStoreException;
+import com.suraj.rag.embedding.platform.aop.Monitored;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,11 +29,11 @@ import org.opensearch.client.RestClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.retry.annotation.Backoff;
-import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Component;
 
 @Component
+@Monitored
+@CircuitBreaker(name = ResilienceNames.OPEN_SEARCH)
 @ConditionalOnProperty(prefix = "vector-store", name = "mode", havingValue = "opensearch")
 public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
@@ -37,7 +41,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     private static final TypeReference<Map<String, Object>> METADATA_TYPE =
             new TypeReference<>() {};
     private static final Map<String, Object> SOURCE_WITHOUT_EMBEDDING =
-            Map.of("excludes", List.of("embedding"));
+            Map.of("excludes", List.of(OpenSearchFields.FIELD_EMBEDDING));
 
     private final RestClient restClient;
     private final OpenSearchProperties properties;
@@ -59,10 +63,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public void upsertAll(List<EmbeddingVector> vectors) {
         if (vectors.isEmpty()) {
             return;
@@ -85,7 +86,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
             appendBulkLine(
                     payload,
                     Map.of(
-                            "index",
+                            OpenSearchFields.INDEX,
                             Map.of(
                                     "_index", properties.writeAlias(),
                                     "_id",
@@ -95,8 +96,8 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                                     vector.embeddingModel()))));
             appendBulkLine(payload, toDocument(vector, true));
         }
-        Request request = new Request("POST", "/_bulk");
-        request.addParameter("refresh", waitForRefresh ? "wait_for" : "false");
+        Request request = new Request(OpenSearchFields.POST, "/_bulk");
+        request.addParameter(OpenSearchFields.REFRESH, waitForRefresh ? "wait_for" : "false");
         request.setJsonEntity(payload.toString());
         try {
             Response response = restClient.performRequest(request);
@@ -112,7 +113,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
     private String firstBulkError(JsonNode body) {
         for (JsonNode item : body.path("items")) {
-            JsonNode error = item.path("index").path("error");
+            JsonNode error = item.path(OpenSearchFields.INDEX).path("error");
             if (!error.isMissingNode()) {
                 return error.path("type").asText() + " - " + error.path("reason").asText();
             }
@@ -121,95 +122,88 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public Optional<EmbeddingVector> findByChunkId(UUID chunkId) {
         Map<String, Object> body =
-                Map.of("size", 1, "query", Map.of("term", Map.of("chunkId", chunkId.toString())));
+                Map.of(
+                        OpenSearchFields.SIZE,
+                        1,
+                        OpenSearchFields.QUERY,
+                        Map.of(
+                                OpenSearchFields.TERM,
+                                Map.of(OpenSearchFields.FIELD_CHUNK_ID, chunkId.toString())));
         return executeSearch(body).stream().findFirst().map(SearchHit::vector);
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public void deleteByChunkId(UUID chunkId) {
         Map<String, Object> body =
-                Map.of("query", Map.of("term", Map.of("chunkId", chunkId.toString())));
+                Map.of(
+                        OpenSearchFields.QUERY,
+                        Map.of(
+                                OpenSearchFields.TERM,
+                                Map.of(OpenSearchFields.FIELD_CHUNK_ID, chunkId.toString())));
         deleteByQuery(body, "Failed to delete vectors from OpenSearch");
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public void deleteByDocumentIdAndModel(UUID documentId, String embeddingModel) {
         Map<String, Object> body =
                 Map.of(
-                        "query",
+                        OpenSearchFields.QUERY,
                         Map.of(
-                                "bool",
+                                OpenSearchFields.BOOL,
                                 Map.of(
-                                        "filter",
+                                        OpenSearchFields.FILTER,
                                         List.of(
                                                 Map.of(
-                                                        "term",
+                                                        OpenSearchFields.TERM,
                                                         Map.of(
-                                                                "documentId",
+                                                                OpenSearchFields.FIELD_DOCUMENT_ID,
                                                                 documentId.toString())),
                                                 Map.of(
-                                                        "term",
+                                                        OpenSearchFields.TERM,
                                                         Map.of(
-                                                                "embeddingModel",
+                                                                OpenSearchFields
+                                                                        .FIELD_EMBEDDING_MODEL,
                                                                 embeddingModel))))));
         deleteByQuery(body, "Failed to delete stale document vectors from OpenSearch");
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> search(
             float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel) {
         Map<String, Object> body =
                 Map.of(
-                        "size",
+                        OpenSearchFields.SIZE,
                         topK,
-                        "query",
+                        OpenSearchFields.QUERY,
                         knnQuery(queryEmbedding, topK, documentIds, embeddingModel),
-                        "_source",
+                        OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         return toScored(executeSearch(body));
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> keywordSearch(
             String queryText, int topK, List<UUID> documentIds, String embeddingModel) {
         Map<String, Object> body =
                 Map.of(
-                        "size",
+                        OpenSearchFields.SIZE,
                         topK,
-                        "query",
+                        OpenSearchFields.QUERY,
                         keywordQuery(queryText, documentIds, embeddingModel),
-                        "_source",
+                        OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         return toScored(executeSearch(body));
     }
 
     @Override
-    @Retryable(
-            retryFor = VectorStoreException.class,
-            maxAttempts = 3,
-            backoff = @Backoff(delay = 1000, multiplier = 2.0))
+    @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> hybridSearch(
             String queryText,
             float[] queryEmbedding,
@@ -223,8 +217,8 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                 return pipelineHybridSearch(
                         queryText, queryEmbedding, topK, candidates, documentIds, embeddingModel);
             } catch (ResponseException exception) {
-                // A 4xx means the pipeline or the hybrid query is not usable on this cluster;
-                // stop trying it and merge the results here from now on.
+                // A 4xx means the pipeline or the hybrid query is not usable on this cluster, so
+                // this service stops trying it and merges the results itself from now on
                 int status = exception.getResponse().getStatusLine().getStatusCode();
                 if (status < 400 || status >= 500) {
                     throw new VectorStoreException("Hybrid search failed in OpenSearch", exception);
@@ -257,9 +251,9 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
             throws IOException {
         Map<String, Object> body =
                 Map.of(
-                        "size",
+                        OpenSearchFields.SIZE,
                         candidates,
-                        "query",
+                        OpenSearchFields.QUERY,
                         Map.of(
                                 "hybrid",
                                 Map.of(
@@ -272,9 +266,10 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                                         candidates,
                                                         documentIds,
                                                         embeddingModel)))),
-                        "_source",
+                        OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
-        Request request = new Request("POST", "/" + properties.readAlias() + "/_search");
+        Request request =
+                new Request(OpenSearchFields.POST, "/" + properties.readAlias() + "/_search");
         request.addParameter("search_pipeline", searchProperties.hybrid().pipelineName());
         request.setJsonEntity(toJson(body));
         List<ScoredEmbeddingVector> hits = toScored(parseHits(restClient.performRequest(request)));
@@ -287,47 +282,55 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         // (efficient filtering). As a post-filter it could drop every one of the k nearest
         // neighbours and return nothing for a document-scoped question.
         return Map.of(
-                "knn",
+                OpenSearchFields.KNN,
                 Map.of(
-                        "embedding",
+                        OpenSearchFields.FIELD_EMBEDDING,
                         Map.of(
                                 "vector",
                                 toList(queryEmbedding),
                                 "k",
                                 k,
-                                "filter",
+                                OpenSearchFields.FILTER,
                                 Map.of(
-                                        "bool",
-                                        Map.of("filter", filters(documentIds, embeddingModel))))));
+                                        OpenSearchFields.BOOL,
+                                        Map.of(
+                                                OpenSearchFields.FILTER,
+                                                filters(documentIds, embeddingModel))))));
     }
 
     private Map<String, Object> keywordQuery(
             String queryText, List<UUID> documentIds, String embeddingModel) {
         return Map.of(
-                "bool",
+                OpenSearchFields.BOOL,
                 Map.of(
-                        "must",
+                        OpenSearchFields.MUST,
                         List.of(
                                 Map.of(
                                         "multi_match",
                                         Map.of(
-                                                "query",
+                                                OpenSearchFields.QUERY,
                                                 queryText,
                                                 "fields",
-                                                List.of("content", "title^2", "section^1.5")))),
-                        "filter",
+                                                List.of(
+                                                        OpenSearchFields.FIELD_CONTENT,
+                                                        "title^2",
+                                                        "section^1.5")))),
+                        OpenSearchFields.FILTER,
                         filters(documentIds, embeddingModel)));
     }
 
     private List<Object> filters(List<UUID> documentIds, String embeddingModel) {
         List<Object> filters = new ArrayList<>();
-        filters.add(Map.of("term", Map.of("embeddingModel", embeddingModel)));
+        filters.add(
+                Map.of(
+                        OpenSearchFields.TERM,
+                        Map.of(OpenSearchFields.FIELD_EMBEDDING_MODEL, embeddingModel)));
         if (documentIds != null && !documentIds.isEmpty()) {
             filters.add(
                     Map.of(
-                            "terms",
+                            OpenSearchFields.TERMS,
                             Map.of(
-                                    "documentId",
+                                    OpenSearchFields.FIELD_DOCUMENT_ID,
                                     documentIds.stream().map(UUID::toString).toList())));
         }
         return filters;
@@ -343,18 +346,21 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         JsonNode hits =
                 objectMapper
                         .readTree(EntityUtils.toString(response.getEntity()))
-                        .path("hits")
-                        .path("hits");
+                        .path(OpenSearchFields.HITS)
+                        .path(OpenSearchFields.HITS);
         List<SearchHit> results = new ArrayList<>();
         for (JsonNode hit : hits) {
             results.add(
-                    new SearchHit(toVector(hit.path("_source")), hit.path("_score").asDouble(0.0)));
+                    new SearchHit(
+                            toVector(hit.path(OpenSearchFields.SOURCE)),
+                            hit.path("_score").asDouble(0.0)));
         }
         return results;
     }
 
     private List<SearchHit> executeSearch(Map<String, Object> body) {
-        Request request = new Request("POST", "/" + properties.readAlias() + "/_search");
+        Request request =
+                new Request(OpenSearchFields.POST, "/" + properties.readAlias() + "/_search");
         request.setJsonEntity(toJson(body));
         try {
             return parseHits(restClient.performRequest(request));
@@ -364,8 +370,10 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     }
 
     private void deleteByQuery(Map<String, Object> body, String errorMessage) {
-        Request request = new Request("POST", "/" + properties.writeAlias() + "/_delete_by_query");
-        request.addParameter("refresh", "true");
+        Request request =
+                new Request(
+                        OpenSearchFields.POST, "/" + properties.writeAlias() + "/_delete_by_query");
+        request.addParameter(OpenSearchFields.REFRESH, "true");
         request.addParameter("conflicts", "proceed");
         request.setJsonEntity(toJson(body));
         try {
@@ -377,52 +385,56 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
 
     private Map<String, Object> toDocument(EmbeddingVector vector, boolean includeEmbedding) {
         Map<String, Object> document = new LinkedHashMap<>();
-        document.put("embeddingId", vector.embeddingId().toString());
-        document.put("chunkId", vector.chunkId().toString());
-        document.put("documentId", vector.documentId().toString());
-        document.put("chunkOrder", vector.chunkOrder());
-        document.put("content", vector.content());
+        document.put(OpenSearchFields.FIELD_EMBEDDING_ID, vector.embeddingId().toString());
+        document.put(OpenSearchFields.FIELD_CHUNK_ID, vector.chunkId().toString());
+        document.put(OpenSearchFields.FIELD_DOCUMENT_ID, vector.documentId().toString());
+        document.put(OpenSearchFields.FIELD_CHUNK_ORDER, vector.chunkOrder());
+        document.put(OpenSearchFields.FIELD_CONTENT, vector.content());
         if (includeEmbedding) {
-            document.put("embedding", toList(vector.embedding()));
+            document.put(OpenSearchFields.FIELD_EMBEDDING, toList(vector.embedding()));
         }
-        document.put("embeddingModel", vector.embeddingModel());
-        document.put("embeddingDimension", vector.embeddingDimension());
-        document.put("pageNumber", vector.pageNumber());
-        document.put("section", vector.section());
-        document.put("title", vector.title());
-        document.put("language", vector.language());
-        document.put("source", vector.source());
+        document.put(OpenSearchFields.FIELD_EMBEDDING_MODEL, vector.embeddingModel());
+        document.put(OpenSearchFields.FIELD_EMBEDDING_DIMENSION, vector.embeddingDimension());
+        document.put(OpenSearchFields.FIELD_PAGE_NUMBER, vector.pageNumber());
+        document.put(OpenSearchFields.FIELD_SECTION, vector.section());
+        document.put(OpenSearchFields.FIELD_TITLE, vector.title());
+        document.put(OpenSearchFields.FIELD_LANGUAGE, vector.language());
+        document.put(OpenSearchFields.FIELD_SOURCE, vector.source());
         document.put(
-                "parentChunkId",
+                OpenSearchFields.FIELD_PARENT_CHUNK_ID,
                 vector.parentChunkId() == null ? null : vector.parentChunkId().toString());
-        document.put("metadata", vector.metadata());
-        document.put("documentChecksum", vector.documentChecksum());
-        document.put("checksum", vector.checksum());
-        document.put("createdAt", vector.createdAt().toString());
+        document.put(OpenSearchFields.FIELD_METADATA, vector.metadata());
+        document.put(OpenSearchFields.FIELD_DOCUMENT_CHECKSUM, vector.documentChecksum());
+        document.put(OpenSearchFields.FIELD_CHECKSUM, vector.checksum());
+        document.put(OpenSearchFields.FIELD_CREATED_AT, vector.createdAt().toString());
         document.put("updatedAt", Instant.now().toString());
         return document;
     }
 
     private EmbeddingVector toVector(JsonNode source) {
         return new EmbeddingVector(
-                uuid(source, "embeddingId"),
-                uuid(source, "chunkId"),
-                uuid(source, "documentId"),
-                intOrNull(source, "chunkOrder"),
-                textOrNull(source, "content"),
-                vectorOrEmpty(source.path("embedding")),
-                textOrNull(source, "embeddingModel"),
-                source.path("embeddingDimension").asInt(),
-                intOrNull(source, "pageNumber"),
-                textOrNull(source, "section"),
-                textOrNull(source, "title"),
-                textOrNull(source, "language"),
-                textOrNull(source, "source"),
-                uuidOrNull(source, "parentChunkId"),
-                metadata(source.path("metadata")),
-                textOrNull(source, "documentChecksum"),
-                textOrNull(source, "checksum"),
-                Instant.parse(textOrDefault(source, "createdAt", Instant.EPOCH.toString())));
+                uuid(source, OpenSearchFields.FIELD_EMBEDDING_ID),
+                uuid(source, OpenSearchFields.FIELD_CHUNK_ID),
+                uuid(source, OpenSearchFields.FIELD_DOCUMENT_ID),
+                intOrNull(source, OpenSearchFields.FIELD_CHUNK_ORDER),
+                textOrNull(source, OpenSearchFields.FIELD_CONTENT),
+                vectorOrEmpty(source.path(OpenSearchFields.FIELD_EMBEDDING)),
+                textOrNull(source, OpenSearchFields.FIELD_EMBEDDING_MODEL),
+                source.path(OpenSearchFields.FIELD_EMBEDDING_DIMENSION).asInt(),
+                intOrNull(source, OpenSearchFields.FIELD_PAGE_NUMBER),
+                textOrNull(source, OpenSearchFields.FIELD_SECTION),
+                textOrNull(source, OpenSearchFields.FIELD_TITLE),
+                textOrNull(source, OpenSearchFields.FIELD_LANGUAGE),
+                textOrNull(source, OpenSearchFields.FIELD_SOURCE),
+                uuidOrNull(source, OpenSearchFields.FIELD_PARENT_CHUNK_ID),
+                metadata(source.path(OpenSearchFields.FIELD_METADATA)),
+                textOrNull(source, OpenSearchFields.FIELD_DOCUMENT_CHECKSUM),
+                textOrNull(source, OpenSearchFields.FIELD_CHECKSUM),
+                Instant.parse(
+                        textOrDefault(
+                                source,
+                                OpenSearchFields.FIELD_CREATED_AT,
+                                Instant.EPOCH.toString())));
     }
 
     private String documentId(UUID documentId, UUID chunkId, String embeddingModel) {

@@ -71,4 +71,44 @@ public class FailureLogEntity {
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
     }
+
+    public UUID getJobId() {
+        return jobId;
+    }
+
+    public UUID getDocumentId() {
+        return documentId;
+    }
+
+    public UUID getChunkId() {
+        return chunkId;
+    }
+
+    public FailureStage getFailureStage() {
+        return failureStage;
+    }
+
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    public String getErrorMessage() {
+        return errorMessage;
+    }
+
+    public String getStackTrace() {
+        return stackTrace;
+    }
+
+    public String getPayload() {
+        return payload;
+    }
+
+    public Boolean getPermanent() {
+        return permanent;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
 }

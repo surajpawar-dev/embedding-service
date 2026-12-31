@@ -1,30 +1,21 @@
 package com.suraj.rag.embedding.exception;
 
-import org.springframework.http.HttpStatus;
+import com.suraj.rag.embedding.domain.FailureStage;
+import com.suraj.rag.embedding.platform.error.ApplicationException;
 
-public class EmbeddingException extends RuntimeException {
+/** Base class for the embedding service's own errors. */
+public class EmbeddingException extends ApplicationException {
 
-    private final ErrorCode errorCode;
-    private final HttpStatus httpStatus;
-
-    public EmbeddingException(ErrorCode errorCode, HttpStatus httpStatus, String message) {
-        super(message);
-        this.errorCode = errorCode;
-        this.httpStatus = httpStatus;
+    public EmbeddingException(ErrorCode errorCode, String message) {
+        super(errorCode, message);
     }
 
-    public EmbeddingException(
-            ErrorCode errorCode, HttpStatus httpStatus, String message, Throwable cause) {
-        super(message, cause);
-        this.errorCode = errorCode;
-        this.httpStatus = httpStatus;
+    public EmbeddingException(ErrorCode errorCode, String message, Throwable cause) {
+        super(errorCode, message, cause);
     }
 
-    public ErrorCode errorCode() {
-        return errorCode;
-    }
-
-    public HttpStatus httpStatus() {
-        return httpStatus;
+    /** The stage of the pipeline this error belongs to, used in failure logs. */
+    public FailureStage stage() {
+        return FailureStage.UNKNOWN;
     }
 }

@@ -2,8 +2,6 @@ package com.suraj.rag.embedding.exception;
 
 public final class ErrorMessage {
 
-    public static final String UNEXPECTED_SERVICE_FAILURE = "Unexpected service failure";
-    public static final String REQUEST_VALIDATION_FAILED = "Request validation failed";
     public static final String DUPLICATE_CHUNK_IDS = "Request contains duplicate chunk IDs";
     public static final String INCOMPLETE_CHUNK_SET =
             "Document Processing Service returned an incomplete chunk set";

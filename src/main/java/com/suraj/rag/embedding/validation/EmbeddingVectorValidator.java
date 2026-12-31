@@ -13,7 +13,7 @@ public class EmbeddingVectorValidator {
             int inputCount, List<float[]> embeddings, int expectedDimension) {
         if (embeddings.size() != inputCount) {
             throw new InvalidEmbeddingRequestException(
-                    ErrorCode.EMBEDDING_GENERATION_FAILED, ErrorMessage.EMBEDDING_COUNT_MISMATCH);
+                    ErrorCode.EMBEDDING_DIMENSION_MISMATCH, ErrorMessage.EMBEDDING_COUNT_MISMATCH);
         }
         embeddings.stream()
                 .filter(vector -> vector == null || vector.length != expectedDimension)

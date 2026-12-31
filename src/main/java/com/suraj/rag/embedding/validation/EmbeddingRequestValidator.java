@@ -25,7 +25,7 @@ public class EmbeddingRequestValidator {
     public void validateFetchedChunks(BatchEmbeddingRequest request, List<ChunkResponse> chunks) {
         if (chunks.size() != request.chunkIds().size()) {
             throw new InvalidEmbeddingRequestException(
-                    ErrorCode.CHUNK_FETCH_FAILED, ErrorMessage.INCOMPLETE_CHUNK_SET);
+                    ErrorCode.CHUNKS_NOT_FOUND, ErrorMessage.INCOMPLETE_CHUNK_SET);
         }
         chunks.forEach(this::validateChunk);
     }

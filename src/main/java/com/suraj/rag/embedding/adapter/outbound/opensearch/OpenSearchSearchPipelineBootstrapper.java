@@ -50,15 +50,15 @@ public class OpenSearchSearchPipelineBootstrapper implements ApplicationRunner {
             hybridSearchSupport.disablePipeline();
             return;
         }
-        Request request = new Request("PUT", "/_search/pipeline/" + hybrid.pipelineName());
+        Request request =
+                new Request(OpenSearchFields.PUT, "/_search/pipeline/" + hybrid.pipelineName());
         request.setJsonEntity(pipelineDefinition(hybrid));
         try {
             restClient.performRequest(request);
             hybridSearchSupport.enablePipeline();
-            log.info(
-                    "Search pipeline {} is ready ({} technique)",
-                    hybrid.pipelineName(),
-                    hybrid.technique());
+            String pipelineName = hybrid.pipelineName();
+            Object technique = hybrid.technique();
+            log.info("Search pipeline {} is ready ({} technique)", pipelineName, technique);
         } catch (IOException exception) {
             hybridSearchSupport.disablePipeline();
             log.warn(
@@ -76,9 +76,9 @@ public class OpenSearchSearchPipelineBootstrapper implements ApplicationRunner {
                             Map.of(
                                     "score-ranker-processor",
                                     Map.of(
-                                            "combination",
+                                            OpenSearchFields.COMBINATION,
                                             Map.of(
-                                                    "technique",
+                                                    OpenSearchFields.TECHNIQUE,
                                                     "rrf",
                                                     "rank_constant",
                                                     hybrid.rankConstant())));
@@ -87,10 +87,10 @@ public class OpenSearchSearchPipelineBootstrapper implements ApplicationRunner {
                                     "normalization-processor",
                                     Map.of(
                                             "normalization",
-                                            Map.of("technique", "min_max"),
-                                            "combination",
+                                            Map.of(OpenSearchFields.TECHNIQUE, "min_max"),
+                                            OpenSearchFields.COMBINATION,
                                             Map.of(
-                                                    "technique",
+                                                    OpenSearchFields.TECHNIQUE,
                                                     "arithmetic_mean",
                                                     "parameters",
                                                     Map.of(

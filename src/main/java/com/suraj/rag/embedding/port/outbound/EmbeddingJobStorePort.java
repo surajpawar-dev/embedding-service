@@ -1,5 +1,6 @@
 package com.suraj.rag.embedding.port.outbound;
 
+import com.suraj.rag.embedding.domain.ChunkEmbedding;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
@@ -14,15 +15,7 @@ public interface EmbeddingJobStorePort {
             int embeddingDimension,
             String correlationId);
 
-    void markChunk(
-            UUID jobId,
-            UUID documentId,
-            UUID chunkId,
-            UUID embeddingId,
-            String model,
-            int dimension,
-            String checksum,
-            EmbeddingStatus status);
+    void markChunk(ChunkEmbedding chunk);
 
     void completeJob(UUID jobId, EmbeddingStatus status);
 

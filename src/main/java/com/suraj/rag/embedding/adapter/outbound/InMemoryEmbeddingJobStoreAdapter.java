@@ -1,5 +1,6 @@
 package com.suraj.rag.embedding.adapter.outbound;
 
+import com.suraj.rag.embedding.domain.ChunkEmbedding;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
@@ -49,49 +50,40 @@ public class InMemoryEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
     }
 
     @Override
-    public void markChunk(
-            UUID jobId,
-            UUID documentId,
-            UUID chunkId,
-            UUID embeddingId,
-            String model,
-            int dimension,
-            String checksum,
-            EmbeddingStatus status) {
+    public void markChunk(ChunkEmbedding chunk) {
         responsesByChunkId.put(
-                chunkId,
+                chunk.chunkId(),
                 new EmbeddingResponse(
-                        jobId,
-                        documentId,
-                        chunkId,
-                        embeddingId,
-                        model,
-                        dimension,
-                        status,
+                        chunk.jobId(),
+                        chunk.documentId(),
+                        chunk.chunkId(),
+                        chunk.embeddingId(),
+                        chunk.model(),
+                        chunk.dimension(),
+                        chunk.status(),
                         Instant.now()));
-        if (status == EmbeddingStatus.COMPLETED || status == EmbeddingStatus.READY) {
-            completedByJobId.get(jobId).incrementAndGet();
-        } else if (status == EmbeddingStatus.FAILED) {
-            failedByJobId.get(jobId).incrementAndGet();
+        if (chunk.status() == EmbeddingStatus.COMPLETED
+                || chunk.status() == EmbeddingStatus.READY) {
+            completedByJobId.get(chunk.jobId()).incrementAndGet();
+        } else if (chunk.status() == EmbeddingStatus.FAILED) {
+            failedByJobId.get(chunk.jobId()).incrementAndGet();
         }
     }
 
     @Override
     public void completeJob(UUID jobId, EmbeddingStatus status) {
-        DocumentEmbeddingResponse existing = jobsById.get(jobId);
-        if (existing != null) {
-            jobsById.put(
-                    jobId,
-                    new DocumentEmbeddingResponse(
-                            jobId,
-                            existing.documentId(),
-                            existing.acceptedChunks(),
-                            existing.documentChecksum(),
-                            existing.embeddingModel(),
-                            existing.embeddingDimension(),
-                            status,
-                            existing.createdAt()));
-        }
+        jobsById.computeIfPresent(
+                jobId,
+                (id, existing) ->
+                        new DocumentEmbeddingResponse(
+                                id,
+                                existing.documentId(),
+                                existing.acceptedChunks(),
+                                existing.documentChecksum(),
+                                existing.embeddingModel(),
+                                existing.embeddingDimension(),
+                                status,
+                                existing.createdAt()));
     }
 
     @Override

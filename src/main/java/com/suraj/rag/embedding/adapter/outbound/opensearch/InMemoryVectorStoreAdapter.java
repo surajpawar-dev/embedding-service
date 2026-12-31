@@ -2,7 +2,6 @@ package com.suraj.rag.embedding.adapter.outbound.opensearch;
 
 import com.suraj.rag.embedding.domain.EmbeddingVector;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
-import com.suraj.rag.embedding.port.outbound.VectorStorePort.ScoredEmbeddingVector;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;

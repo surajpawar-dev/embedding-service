@@ -1,10 +1,12 @@
 package com.suraj.rag.embedding.adapter.outbound.persistence;
 
+import com.suraj.rag.embedding.domain.ChunkEmbedding;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.entity.EmbeddingJobEntity;
 import com.suraj.rag.embedding.entity.EmbeddingStatusEntity;
+import com.suraj.rag.embedding.platform.aop.Monitored;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
 import com.suraj.rag.embedding.repository.EmbeddingJobJpaRepository;
 import com.suraj.rag.embedding.repository.EmbeddingStatusJpaRepository;
@@ -15,6 +17,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
+@Monitored
 @ConditionalOnProperty(prefix = "job-store", name = "mode", havingValue = "jpa")
 public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
 
@@ -52,19 +55,12 @@ public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
     }
 
     @Override
-    public void markChunk(
-            UUID jobId,
-            UUID documentId,
-            UUID chunkId,
-            UUID embeddingId,
-            String model,
-            int dimension,
-            String checksum,
-            EmbeddingStatus status) {
+    public void markChunk(ChunkEmbedding chunk) {
         Instant now = Instant.now();
         EmbeddingStatusEntity entity =
                 statusRepository
-                        .findFirstByChunkIdAndEmbeddingModelAndChecksum(chunkId, model, checksum)
+                        .findFirstByChunkIdAndEmbeddingModelAndChecksum(
+                                chunk.chunkId(), chunk.model(), chunk.checksum())
                         .orElseGet(
                                 () -> {
                                     EmbeddingStatusEntity created = new EmbeddingStatusEntity();
@@ -73,17 +69,18 @@ public class JpaEmbeddingJobStoreAdapter implements EmbeddingJobStorePort {
                                     created.setAttemptCount(0);
                                     return created;
                                 });
-        entity.setJobId(jobId);
-        entity.setDocumentId(documentId);
-        entity.setChunkId(chunkId);
-        entity.setEmbeddingId(embeddingId);
-        entity.setEmbeddingModel(model);
-        entity.setEmbeddingDimension(dimension);
-        entity.setChecksum(checksum);
-        entity.setStatus(status);
+        entity.setJobId(chunk.jobId());
+        entity.setDocumentId(chunk.documentId());
+        entity.setChunkId(chunk.chunkId());
+        entity.setEmbeddingId(chunk.embeddingId());
+        entity.setEmbeddingModel(chunk.model());
+        entity.setEmbeddingDimension(chunk.dimension());
+        entity.setChecksum(chunk.checksum());
+        entity.setStatus(chunk.status());
         entity.setAttemptCount(entity.getAttemptCount() == null ? 1 : entity.getAttemptCount() + 1);
         entity.setUpdatedAt(now);
-        if (status == EmbeddingStatus.COMPLETED || status == EmbeddingStatus.READY) {
+        if (chunk.status() == EmbeddingStatus.COMPLETED
+                || chunk.status() == EmbeddingStatus.READY) {
             entity.setCompletedAt(now);
         }
         statusRepository.save(entity);

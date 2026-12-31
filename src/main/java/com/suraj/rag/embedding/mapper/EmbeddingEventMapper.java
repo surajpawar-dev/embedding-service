@@ -1,6 +1,7 @@
 package com.suraj.rag.embedding.mapper;
 
 import com.suraj.rag.embedding.common.EventTypes;
+import com.suraj.rag.embedding.domain.CompletedJob;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.event.EmbeddingCreatedEvent;
 import java.time.Instant;
@@ -11,26 +12,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class EmbeddingEventMapper {
 
-    public EmbeddingCreatedEvent toCreatedEvent(
-            UUID documentId,
-            UUID jobId,
-            List<UUID> embeddingIds,
-            List<UUID> chunkIds,
-            String model,
-            int dimension,
-            EmbeddingStatus status,
-            String correlationId) {
+    public EmbeddingCreatedEvent toCreatedEvent(CompletedJob job) {
         return new EmbeddingCreatedEvent(
                 EventTypes.EMBEDDING_CREATED,
-                documentId,
-                jobId,
-                embeddingIds,
-                chunkIds,
-                model,
-                dimension,
-                status,
+                job.documentId(),
+                job.jobId(),
+                job.embeddingIds(),
+                job.chunkIds(),
+                job.model(),
+                job.dimension(),
+                EmbeddingStatus.READY,
                 Instant.now(),
-                correlationId,
+                job.correlationId(),
                 null);
     }
 

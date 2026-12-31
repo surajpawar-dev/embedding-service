@@ -1,9 +1,10 @@
 package com.suraj.rag.embedding.service.impl;
 
 import com.suraj.rag.embedding.config.EmbeddingProperties;
+import com.suraj.rag.embedding.domain.ChunkEmbedding;
+import com.suraj.rag.embedding.domain.CompletedJob;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.domain.EmbeddingVector;
-import com.suraj.rag.embedding.domain.FailureStage;
 import com.suraj.rag.embedding.dto.BatchEmbeddingRequest;
 import com.suraj.rag.embedding.dto.ChunkResponse;
 import com.suraj.rag.embedding.dto.CreateEmbeddingRequest;
@@ -11,9 +12,9 @@ import com.suraj.rag.embedding.dto.DocumentEmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.event.ChunksCreatedEvent;
 import com.suraj.rag.embedding.event.DocumentReadyEvent;
-import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
 import com.suraj.rag.embedding.mapper.EmbeddingVectorMapper;
 import com.suraj.rag.embedding.metrics.EmbeddingMetrics;
+import com.suraj.rag.embedding.platform.web.CorrelationIds;
 import com.suraj.rag.embedding.port.inbound.CreateBatchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.CreateEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.DeleteEmbeddingUseCase;
@@ -22,18 +23,19 @@ import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
-import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
-import com.suraj.rag.embedding.port.outbound.OperationalLogPort;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
-import com.suraj.rag.embedding.util.CorrelationIdProvider;
 import com.suraj.rag.embedding.validation.EmbeddingRequestValidator;
 import com.suraj.rag.embedding.validation.EmbeddingVectorValidator;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+/** Fetches chunks, embeds them and stores the vectors. Job bookkeeping lives in the tracker. */
 @Service
 public class EmbeddingCommandServiceImpl
         implements CreateEmbeddingUseCase,
@@ -42,46 +44,40 @@ public class EmbeddingCommandServiceImpl
                 DeleteEmbeddingUseCase,
                 StartDocumentEmbeddingUseCase {
 
+    private static final Logger log = LoggerFactory.getLogger(EmbeddingCommandServiceImpl.class);
+
     private final EmbeddingProperties embeddingProperties;
     private final ChunkClientPort chunkClientPort;
     private final EmbeddingGeneratorPort embeddingGeneratorPort;
     private final VectorStorePort vectorStorePort;
     private final EmbeddingJobStorePort jobStorePort;
-    private final EventPublisherPort eventPublisherPort;
+    private final EmbeddingJobTracker jobTracker;
     private final EmbeddingRequestValidator requestValidator;
     private final EmbeddingVectorValidator vectorValidator;
     private final EmbeddingVectorMapper vectorMapper;
-    private final EmbeddingEventMapper eventMapper;
-    private final CorrelationIdProvider correlationIdProvider;
-    private final OperationalLogPort operationalLogPort;
     private final EmbeddingMetrics metrics;
 
+    @SuppressWarnings("java:S107") // constructor injection of the collaborators this service uses
     public EmbeddingCommandServiceImpl(
             EmbeddingProperties embeddingProperties,
             ChunkClientPort chunkClientPort,
             EmbeddingGeneratorPort embeddingGeneratorPort,
             VectorStorePort vectorStorePort,
             EmbeddingJobStorePort jobStorePort,
-            EventPublisherPort eventPublisherPort,
+            EmbeddingJobTracker jobTracker,
             EmbeddingRequestValidator requestValidator,
             EmbeddingVectorValidator vectorValidator,
             EmbeddingVectorMapper vectorMapper,
-            EmbeddingEventMapper eventMapper,
-            CorrelationIdProvider correlationIdProvider,
-            OperationalLogPort operationalLogPort,
             EmbeddingMetrics metrics) {
         this.embeddingProperties = embeddingProperties;
         this.chunkClientPort = chunkClientPort;
         this.embeddingGeneratorPort = embeddingGeneratorPort;
         this.vectorStorePort = vectorStorePort;
         this.jobStorePort = jobStorePort;
-        this.eventPublisherPort = eventPublisherPort;
+        this.jobTracker = jobTracker;
         this.requestValidator = requestValidator;
         this.vectorValidator = vectorValidator;
         this.vectorMapper = vectorMapper;
-        this.eventMapper = eventMapper;
-        this.correlationIdProvider = correlationIdProvider;
-        this.operationalLogPort = operationalLogPort;
         this.metrics = metrics;
     }
 
@@ -113,9 +109,33 @@ public class EmbeddingCommandServiceImpl
         return embedDocument(documentId, null);
     }
 
+    /**
+     * Embeds a document once per version. SQS can deliver the same message twice, so a document
+     * whose latest job is already READY for the same checksum and model is skipped.
+     */
     @Override
     public DocumentEmbeddingResponse handleDocumentReady(DocumentReadyEvent event) {
+        Optional<DocumentEmbeddingResponse> done = alreadyEmbedded(event);
+        if (done.isPresent()) {
+            UUID documentId = event.documentId();
+            log.info(
+                    "Document already embedded for this version, skipping: documentId={}",
+                    documentId);
+            return done.get();
+        }
         return embedDocument(event.documentId(), event.checksum());
+    }
+
+    private Optional<DocumentEmbeddingResponse> alreadyEmbedded(DocumentReadyEvent event) {
+        if (event.checksum() == null || event.checksum().isBlank()) {
+            return Optional.empty();
+        }
+        String model = resolveModel(null);
+        return jobStorePort
+                .findLatestByDocumentId(event.documentId())
+                .filter(job -> job.status() == EmbeddingStatus.READY)
+                .filter(job -> event.checksum().equals(job.documentChecksum()))
+                .filter(job -> model.equals(job.embeddingModel()));
     }
 
     private DocumentEmbeddingResponse embedDocument(UUID documentId, String documentChecksum) {
@@ -134,7 +154,7 @@ public class EmbeddingCommandServiceImpl
                 documentChecksum,
                 model,
                 embeddingProperties.dimension(),
-                result.status(),
+                EmbeddingStatus.READY,
                 Instant.now());
     }
 
@@ -142,8 +162,8 @@ public class EmbeddingCommandServiceImpl
      * Embeds the chunks and stores their vectors.
      *
      * <p>Runs without a surrounding database transaction on purpose: it calls the document service,
-     * Ollama and OpenSearch, which can take minutes, and the job and failure records it writes must
-     * be kept even when a later step fails.
+     * the model and OpenSearch, which can take minutes, and the job and failure records it writes
+     * must be kept even when a later step fails.
      *
      * @param replaceExisting when true, the document's existing vectors for this model are deleted
      *     after the new embeddings were generated, so a failed run never leaves the document
@@ -155,23 +175,8 @@ public class EmbeddingCommandServiceImpl
             String model,
             String documentChecksum,
             boolean replaceExisting) {
-        String correlationId = correlationIdProvider.currentOrNew();
-        UUID jobId =
-                jobStorePort.createJob(
-                        documentId,
-                        chunks.size(),
-                        model,
-                        embeddingProperties.dimension(),
-                        correlationId);
-        operationalLogPort.audit(
-                jobId,
-                documentId,
-                null,
-                "JOB_RECEIVED",
-                null,
-                EmbeddingStatus.RECEIVED,
-                "Embedding job accepted",
-                correlationId);
+        String correlationId = CorrelationIds.currentOrNew();
+        UUID jobId = jobTracker.start(documentId, chunks.size(), model, correlationId);
         try {
             List<float[]> embeddings =
                     metrics.recordOllama(
@@ -181,10 +186,10 @@ public class EmbeddingCommandServiceImpl
                                             model));
             vectorValidator.validateEmbeddingResult(
                     chunks.size(), embeddings, embeddingProperties.dimension());
+            int dimension = embeddingProperties.dimension();
             List<EmbeddingVector> vectors = new ArrayList<>(chunks.size());
             List<EmbeddingResponse> responses = new ArrayList<>(chunks.size());
             List<UUID> embeddingIds = new ArrayList<>(chunks.size());
-
             for (int i = 0; i < chunks.size(); i++) {
                 ChunkResponse chunk = chunks.get(i);
                 UUID embeddingId = UUID.randomUUID();
@@ -195,17 +200,18 @@ public class EmbeddingCommandServiceImpl
                                 embeddings.get(i),
                                 embeddingId,
                                 model,
-                                embeddingProperties.dimension(),
+                                dimension,
                                 documentChecksum));
                 jobStorePort.markChunk(
-                        jobId,
-                        chunk.documentId(),
-                        chunk.id(),
-                        embeddingId,
-                        model,
-                        embeddingProperties.dimension(),
-                        chunk.checksum(),
-                        EmbeddingStatus.COMPLETED);
+                        new ChunkEmbedding(
+                                jobId,
+                                chunk.documentId(),
+                                chunk.id(),
+                                embeddingId,
+                                model,
+                                dimension,
+                                chunk.checksum(),
+                                EmbeddingStatus.COMPLETED));
                 responses.add(
                         new EmbeddingResponse(
                                 jobId,
@@ -213,60 +219,26 @@ public class EmbeddingCommandServiceImpl
                                 chunk.id(),
                                 embeddingId,
                                 model,
-                                embeddingProperties.dimension(),
+                                dimension,
                                 EmbeddingStatus.COMPLETED,
                                 Instant.now()));
             }
-
             if (replaceExisting) {
                 vectorStorePort.deleteByDocumentIdAndModel(documentId, model);
             }
             metrics.recordVectorWrite(() -> vectorStorePort.upsertAll(vectors));
-            jobStorePort.completeJob(jobId, EmbeddingStatus.READY);
-            metrics.incrementProcessed(chunks.size());
-            metrics.incrementJobsCompleted();
-            operationalLogPort.audit(
-                    jobId,
-                    documentId,
-                    null,
-                    "JOB_READY",
-                    EmbeddingStatus.RECEIVED,
-                    EmbeddingStatus.READY,
-                    "Embedding job completed",
-                    correlationId);
-            eventPublisherPort.publish(
-                    eventMapper.toCreatedEvent(
-                            documentId,
+            jobTracker.succeed(
+                    new CompletedJob(
                             jobId,
+                            documentId,
                             embeddingIds,
                             chunks.stream().map(ChunkResponse::id).toList(),
                             model,
-                            embeddingProperties.dimension(),
-                            EmbeddingStatus.READY,
+                            dimension,
                             correlationId));
-            return new ProcessingResult(jobId, responses, EmbeddingStatus.READY);
+            return new ProcessingResult(jobId, responses);
         } catch (RuntimeException exception) {
-            jobStorePort.failJob(jobId, exception.getMessage());
-            metrics.incrementFailed(Math.max(1, chunks.size()));
-            metrics.incrementJobsFailed();
-            operationalLogPort.failure(
-                    jobId,
-                    documentId,
-                    null,
-                    failureStage(exception),
-                    exception.getClass().getSimpleName(),
-                    exception.getMessage(),
-                    null,
-                    false);
-            operationalLogPort.audit(
-                    jobId,
-                    documentId,
-                    null,
-                    "JOB_FAILED",
-                    EmbeddingStatus.RECEIVED,
-                    EmbeddingStatus.FAILED,
-                    exception.getMessage(),
-                    correlationId);
+            jobTracker.fail(jobId, documentId, chunks.size(), exception, correlationId);
             throw exception;
         }
     }
@@ -287,24 +259,5 @@ public class EmbeddingCommandServiceImpl
                 : requestedModel;
     }
 
-    private FailureStage failureStage(RuntimeException exception) {
-        String packageName = exception.getClass().getPackageName();
-        String className = exception.getClass().getSimpleName();
-        if (className.contains("Chunk")) {
-            return FailureStage.FETCH_CHUNK;
-        }
-        if (className.contains("Embedding")) {
-            return FailureStage.EMBEDDING;
-        }
-        if (className.contains("Vector")) {
-            return FailureStage.OPENSEARCH;
-        }
-        if (packageName.contains("sqs") || className.contains("Sqs")) {
-            return FailureStage.PUBLISH_EVENT;
-        }
-        return FailureStage.UNKNOWN;
-    }
-
-    private record ProcessingResult(
-            UUID jobId, List<EmbeddingResponse> responses, EmbeddingStatus status) {}
+    private record ProcessingResult(UUID jobId, List<EmbeddingResponse> responses) {}
 }

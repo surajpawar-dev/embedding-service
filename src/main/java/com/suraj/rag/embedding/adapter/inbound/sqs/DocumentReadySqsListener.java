@@ -4,13 +4,23 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.suraj.rag.embedding.config.AwsSqsProperties;
 import com.suraj.rag.embedding.config.EmbeddingProperties;
+import com.suraj.rag.embedding.config.SqsConsumerConfig;
 import com.suraj.rag.embedding.event.DocumentReadyEvent;
 import com.suraj.rag.embedding.mapper.EmbeddingEventMapper;
+import com.suraj.rag.embedding.platform.PlatformConstants;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.EventPublisherPort;
+import jakarta.annotation.PreDestroy;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sqs.SqsClient;
@@ -23,16 +33,18 @@ import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 /**
  * Polls the document-ready queue and starts an embedding job for each message.
  *
- * <p>When a job fails the message is hidden again with an exponential backoff (see {@link
- * RetryBackoff}) instead of the full visibility timeout. On the last allowed receive the listener
- * also publishes a FAILED embedding-created event, so the processing service marks the document as
- * failed while SQS moves the message to the dead-letter queue.
+ * <p>Each batch is handled in parallel on a bounded pool and the next poll waits until the batch is
+ * done, so no more messages are taken than the pool can work on. When a job fails the message is
+ * hidden again with an exponential backoff (see {@link RetryBackoff}). On the last allowed receive
+ * the listener also publishes a FAILED embedding-created event, so the processing service marks the
+ * document as failed while SQS moves the message to the dead-letter queue.
  */
 @Component
 @ConditionalOnProperty(prefix = "aws.sqs", name = "listener-enabled", havingValue = "true")
 public class DocumentReadySqsListener {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentReadySqsListener.class);
+    private static final int DEFAULT_RECEIVE_COUNT = 1;
 
     private final SqsClient sqsClient;
     private final AwsSqsProperties properties;
@@ -41,7 +53,10 @@ public class DocumentReadySqsListener {
     private final EventPublisherPort eventPublisherPort;
     private final EmbeddingEventMapper eventMapper;
     private final EmbeddingProperties embeddingProperties;
+    private final TaskExecutor consumerExecutor;
+    private final AtomicBoolean running = new AtomicBoolean(true);
 
+    @SuppressWarnings("java:S107") // constructor injection of the listener's collaborators
     public DocumentReadySqsListener(
             SqsClient sqsClient,
             AwsSqsProperties properties,
@@ -49,7 +64,8 @@ public class DocumentReadySqsListener {
             StartDocumentEmbeddingUseCase startDocumentEmbeddingUseCase,
             EventPublisherPort eventPublisherPort,
             EmbeddingEventMapper eventMapper,
-            EmbeddingProperties embeddingProperties) {
+            EmbeddingProperties embeddingProperties,
+            @Qualifier(SqsConsumerConfig.CONSUMER_EXECUTOR) TaskExecutor consumerExecutor) {
         this.sqsClient = sqsClient;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -57,10 +73,20 @@ public class DocumentReadySqsListener {
         this.eventPublisherPort = eventPublisherPort;
         this.eventMapper = eventMapper;
         this.embeddingProperties = embeddingProperties;
+        this.consumerExecutor = consumerExecutor;
+    }
+
+    /** Stops taking new messages; the pool finishes the ones in hand. */
+    @PreDestroy
+    void stop() {
+        running.set(false);
     }
 
     @Scheduled(fixedDelayString = "${aws.sqs.poll-delay-ms:1000}")
     public void poll() {
+        if (!running.get()) {
+            return;
+        }
         String queueUrl = documentReadyQueueUrl();
         if (queueUrl.isBlank()) {
             log.warn("SQS listener enabled but no document-ready queue URL is configured");
@@ -75,23 +101,33 @@ public class DocumentReadySqsListener {
                         .messageSystemAttributeNames(
                                 MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT)
                         .build();
-        for (Message message : sqsClient.receiveMessage(request).messages()) {
-            handleMessage(queueUrl, message);
-        }
+        List<CompletableFuture<Void>> batch =
+                sqsClient.receiveMessage(request).messages().stream()
+                        .map(
+                                message ->
+                                        CompletableFuture.runAsync(
+                                                () -> handleMessage(queueUrl, message),
+                                                consumerExecutor))
+                        .toList();
+        CompletableFuture.allOf(batch.toArray(CompletableFuture[]::new)).join();
     }
 
     void handleMessage(String queueUrl, Message message) {
+        String messageId = message.messageId();
         DocumentReadyEvent event;
         try {
             event = objectMapper.readValue(message.body(), DocumentReadyEvent.class);
         } catch (JsonProcessingException exception) {
             log.error(
                     "Invalid document-ready SQS message, releasing it for DLQ redrive: messageId={}",
-                    message.messageId(),
+                    messageId,
                     exception);
             changeVisibility(queueUrl, message, 0);
             return;
         }
+        MDC.put(
+                PlatformConstants.MDC_CORRELATION_ID,
+                event.correlationId() == null ? messageId : event.correlationId());
         try {
             startDocumentEmbeddingUseCase.handleDocumentReady(event);
             sqsClient.deleteMessage(
@@ -101,6 +137,8 @@ public class DocumentReadySqsListener {
                             .build());
         } catch (RuntimeException exception) {
             onFailure(queueUrl, message, event, exception);
+        } finally {
+            MDC.remove(PlatformConstants.MDC_CORRELATION_ID);
         }
     }
 
@@ -109,13 +147,16 @@ public class DocumentReadySqsListener {
             Message message,
             DocumentReadyEvent event,
             RuntimeException exception) {
+        UUID documentId = event.documentId();
+        String messageId = message.messageId();
         int receiveCount = receiveCount(message);
         int maxReceiveCount = properties.sqs().maxReceiveCount();
         if (receiveCount >= maxReceiveCount) {
             log.error(
-                    "Document-ready message failed on its last attempt, it moves to the DLQ: documentId={} messageId={} attempts={}",
-                    event.documentId(),
-                    message.messageId(),
+                    "Document-ready message failed on its last attempt, it moves to the DLQ:"
+                            + " documentId={} messageId={} attempts={}",
+                    documentId,
+                    messageId,
                     receiveCount,
                     exception);
             publishFailure(event, exception);
@@ -128,10 +169,11 @@ public class DocumentReadySqsListener {
                         properties.sqs().retryBaseDelaySeconds(),
                         properties.sqs().retryMaxDelaySeconds());
         log.warn(
-                "Document-ready processing failed, retrying in {}s: documentId={} messageId={} attempt={}/{}",
+                "Document-ready processing failed, retrying in {}s: documentId={} messageId={}"
+                        + " attempt={}/{}",
                 delay,
-                event.documentId(),
-                message.messageId(),
+                documentId,
+                messageId,
                 receiveCount,
                 maxReceiveCount,
                 exception);
@@ -139,17 +181,18 @@ public class DocumentReadySqsListener {
     }
 
     private void publishFailure(DocumentReadyEvent event, RuntimeException exception) {
+        UUID documentId = event.documentId();
         try {
             eventPublisherPort.publish(
                     eventMapper.toFailedEvent(
-                            event.documentId(),
+                            documentId,
                             embeddingProperties.model(),
                             embeddingProperties.dimension(),
                             String.valueOf(exception.getMessage())));
         } catch (RuntimeException publishException) {
             log.error(
                     "Could not publish the failed embedding event: documentId={}",
-                    event.documentId(),
+                    documentId,
                     publishException);
         }
     }
@@ -163,9 +206,11 @@ public class DocumentReadySqsListener {
                             .visibilityTimeout(seconds)
                             .build());
         } catch (RuntimeException exception) {
+            String messageId = message.messageId();
             log.warn(
-                    "Could not change message visibility, SQS will use the queue timeout: messageId={}",
-                    message.messageId(),
+                    "Could not change message visibility, SQS will use the queue timeout:"
+                            + " messageId={}",
+                    messageId,
                     exception);
         }
     }
@@ -174,12 +219,12 @@ public class DocumentReadySqsListener {
         String value =
                 message.attributes().get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT);
         if (value == null) {
-            return 1;
+            return DEFAULT_RECEIVE_COUNT;
         }
         try {
             return Integer.parseInt(value);
         } catch (NumberFormatException exception) {
-            return 1;
+            return DEFAULT_RECEIVE_COUNT;
         }
     }
 

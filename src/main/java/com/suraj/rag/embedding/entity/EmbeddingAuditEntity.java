@@ -60,4 +60,40 @@ public class EmbeddingAuditEntity {
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
     }
+
+    public UUID getJobId() {
+        return jobId;
+    }
+
+    public UUID getChunkId() {
+        return chunkId;
+    }
+
+    public UUID getDocumentId() {
+        return documentId;
+    }
+
+    public String getAction() {
+        return action;
+    }
+
+    public String getStatusBefore() {
+        return statusBefore;
+    }
+
+    public String getStatusAfter() {
+        return statusAfter;
+    }
+
+    public String getDetails() {
+        return details;
+    }
+
+    public String getCorrelationId() {
+        return correlationId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
 }

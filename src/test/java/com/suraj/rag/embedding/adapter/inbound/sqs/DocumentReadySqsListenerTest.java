@@ -22,6 +22,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.task.SyncTaskExecutor;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.ChangeMessageVisibilityRequest;
 import software.amazon.awssdk.services.sqs.model.DeleteMessageRequest;
@@ -57,7 +58,8 @@ class DocumentReadySqsListenerTest {
                         useCase,
                         publisher,
                         new EmbeddingEventMapper(),
-                        embedding);
+                        embedding,
+                        new SyncTaskExecutor());
     }
 
     @Test
