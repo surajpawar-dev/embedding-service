@@ -30,6 +30,27 @@ public class EmbeddingEventMapper {
                 dimension,
                 status,
                 Instant.now(),
-                correlationId);
+                correlationId,
+                null);
+    }
+
+    /**
+     * Builds the event sent when a document could not be embedded after its last allowed attempt,
+     * so the processing service can show the document as failed instead of leaving it READY.
+     */
+    public EmbeddingCreatedEvent toFailedEvent(
+            UUID documentId, String model, int dimension, String errorMessage) {
+        return new EmbeddingCreatedEvent(
+                EventTypes.EMBEDDING_CREATED,
+                documentId,
+                UUID.randomUUID(),
+                List.of(),
+                List.of(),
+                model,
+                dimension,
+                EmbeddingStatus.FAILED,
+                Instant.now(),
+                null,
+                errorMessage);
     }
 }

@@ -17,5 +17,8 @@ public record AwsSqsProperties(@NotBlank String region, Sqs sqs) {
             String deadLetterQueueUrl,
             @Min(1) int maxMessages,
             @Min(0) int waitTimeSeconds,
-            @Min(1) int visibilityTimeoutSeconds) {}
+            @Min(1) int visibilityTimeoutSeconds,
+            @Min(0) int retryBaseDelaySeconds,
+            @Min(0) int retryMaxDelaySeconds,
+            @Min(1) int maxReceiveCount) {}
 }

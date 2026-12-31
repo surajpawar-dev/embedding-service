@@ -24,7 +24,7 @@ rag-query-service ──► POST /api/v1/embeddings/search ──► top matchin
 | Queue | Direction | Purpose |
 | --- | --- | --- |
 | `document-ready` | consumed | A document has been chunked and is ready to embed |
-| `embedding-created` | published | Embedding finished (or failed) for a document |
+| `embedding-created` | published | Embedding finished for a document (`READY`), or failed on its last attempt (`FAILED`, with `errorMessage`) |
 
 A message that fails five times moves to the queue's dead-letter queue (`document-ready-dlq`).
 Vectors are written with the id `documentId:chunkId:embeddingModel`, so a repeated event
@@ -221,6 +221,8 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `EVENT_PUBLISHER_MODE` | `sqs` | `sqs`, or `logging` to only log the result |
 | `EMBEDDING_CREATED_QUEUE_URL` | `http://localhost:4566/000000000000/embedding-created` | Queue the result goes to |
 | `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
+| `SQS_RETRY_BASE_DELAY_SECONDS` / `SQS_RETRY_MAX_DELAY_SECONDS` | `10` / `120` | Wait before a failed job is tried again: 10s, 20s, 40s, 80s, then 120s |
+| `SQS_MAX_RECEIVE_COUNT` | `5` | Attempts before giving up. Must match `maxReceiveCount` in the queue's redrive policy |
 | `SECURITY_JWT_ENABLED` | `false` (`true` in `prod`) | Require a JWT on the API |
 
 ## Test it
@@ -328,7 +330,11 @@ any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTG
   dimension changes, create a new index and embed the documents again.
 - **Ollama:** reachable on an internal address, with enough CPU or GPU for the queue volume.
 - **SQS:** a dead-letter queue on `document-ready`, and a visibility timeout longer than the
-  longest embedding job. The IAM permissions are under
+  longest embedding job. A failed job is retried with a growing wait (10s, 20s, 40s …, at most
+  `SQS_RETRY_MAX_DELAY_SECONDS`), not after the full visibility timeout. On the last attempt
+  (`SQS_MAX_RECEIVE_COUNT`, keep it equal to the redrive policy's `maxReceiveCount`) the service
+  publishes a `FAILED` event so the processing service marks the document failed, and SQS moves
+  the message to the dead-letter queue. The IAM permissions are under
   [Required configuration](#required-configuration).
 - **Security:** JWT validation is on in `prod`. Set
   `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` to your identity provider, or turn it

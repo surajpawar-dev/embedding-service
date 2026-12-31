@@ -81,6 +81,11 @@ aws:
     max-messages: ${SQS_MAX_MESSAGES:10}
     wait-time-seconds: ${SQS_WAIT_TIME_SECONDS:20}
     visibility-timeout-seconds: ${SQS_VISIBILITY_TIMEOUT_SECONDS:300}
+    # A failed message is retried after 10s, 20s, 40s, ... capped at the max delay.
+    retry-base-delay-seconds: ${SQS_RETRY_BASE_DELAY_SECONDS:10}
+    retry-max-delay-seconds: ${SQS_RETRY_MAX_DELAY_SECONDS:120}
+    # Must match maxReceiveCount in the queue's redrive policy.
+    max-receive-count: ${SQS_MAX_RECEIVE_COUNT:5}
 
 security:
   jwt:
