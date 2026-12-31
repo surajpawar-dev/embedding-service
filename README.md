@@ -44,6 +44,82 @@ implementation (LocalStack locally) and, for real embeddings, Ollama with `nomic
 pulled. Give Docker at least 4 GB of memory for OpenSearch, and about 8 GB if Ollama runs in
 Docker as well.
 
+## Required configuration
+
+Everything this service needs from outside, where it comes from on your machine, and what to
+create for a shared environment.
+
+| Resource | Default name | Locally | In AWS (dev, staging, prod) |
+| --- | --- | --- | --- |
+| SQS queue, consumed | `document-ready` (+ `-dlq`) | Created by LocalStack's init script | Created with the processing service. This service reads it |
+| SQS queue, published | `embedding-created` (+ `-dlq`) | Created by the init script | Created with the processing service. This service writes it |
+| PostgreSQL 16 database | `embedding` | The `embedding-db` container on port 5434 | An empty database and a user that owns it (Amazon RDS or Aurora PostgreSQL). Flyway creates the tables on startup |
+| OpenSearch 2.x with k-NN | index `document_embeddings_v1`, aliases `document_embeddings_read` and `document_embeddings_write` | The `opensearch` container on port 9200. The service creates the index and aliases on startup | Amazon OpenSearch Service (k-NN is built in) or a self-run cluster. The service creates the index if its user may; otherwise create it from `docs/opensearch-index.json` and set `OPENSEARCH_BOOTSTRAP_ENABLED=false` |
+| Embedding model | `nomic-embed-text` (768 dimensions) | Not needed with `EMBEDDING_PROVIDER=mock`. For real vectors, `docker compose --profile ollama up -d` | An Ollama server reachable from the service, with the model pulled: `ollama pull nomic-embed-text` |
+| Processing service API | `GET /documents/{id}` and `/chunks` | Not needed with `CHUNK_CLIENT_MODE=local` | `rag-document-processing-service` on an internal address |
+| AWS credentials | none | `test` / `test` (LocalStack accepts anything) | An IAM role on the service |
+| JWT issuer | none | Off (`SECURITY_JWT_ENABLED=false`) | Your identity provider (Cognito, Keycloak, Auth0 …), on by default in `prod` |
+
+The index dimension (`EMBEDDING_DIMENSION`) must match the model. If you change the model,
+create a new index and embed the documents again.
+
+### Environment variables you must set
+
+| Variable | Locally | In AWS | Meaning |
+| --- | --- | --- | --- |
+| `SPRING_PROFILES_ACTIVE` | optional (`local`) | **required**: `prod` | Picks the settings profile |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | **required**: `test` / `test` | not set (the IAM role is used) | AWS credentials |
+| `AWS_REGION` | optional (`us-east-1`) | **required** | Region of the queues |
+| `DOCUMENT_READY_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it reads |
+| `EMBEDDING_CREATED_QUEUE_URL` | optional (LocalStack URL) | **required** | Queue it writes |
+| `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` | optional | **required** | Job database |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | optional | **required** (from a secret) | Job database login |
+| `OPENSEARCH_ENDPOINT` | optional (`http://localhost:9200`) | **required** | OpenSearch address, `https://…` |
+| `OPENSEARCH_USERNAME` / `OPENSEARCH_PASSWORD` | not needed | **required** in `prod` | OpenSearch login |
+| `EMBEDDING_PROVIDER` | `mock` to run without Ollama | `ollama` (the default) | Real or mock vectors |
+| `OLLAMA_BASE_URL` | optional (`http://localhost:11434`) | **required** | Ollama address |
+| `CHUNK_CLIENT_MODE` | `local` to run without the processing service | `document-service` (the default) | Where chunks come from |
+| `DOCUMENT_SERVICE_BASE_URL` | optional (`http://localhost:8081`) | **required** | Processing service address |
+| `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` | not needed | **required** while JWT is on | Your identity provider's issuer URL |
+| `AWS_SQS_ENDPOINT` | LocalStack URL | **leave empty** | Endpoint override, for LocalStack only |
+
+Everything else in [Configuration](#configuration) has a working default.
+
+### Create the resources
+
+The two queues come from the processing service's setup, and the parent repository's README has
+one script that creates the AWS resources for all services.
+
+Database, as the PostgreSQL admin user:
+
+```sql
+CREATE USER embedding WITH PASSWORD '<strong password>';
+CREATE DATABASE embedding OWNER embedding;
+```
+
+IAM policy for this service's role (replace the region and account id):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
+      "Resource": "arn:aws:sqs:us-east-1:<account-id>:document-ready"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:us-east-1:<account-id>:embedding-created"
+    }
+  ]
+}
+```
+
+On Amazon OpenSearch Service, map this service's user or role to a role that can create the
+index and aliases and read and write documents in them.
+
 ## Quick start
 
 ### Option 1: run the whole platform (recommended)
@@ -252,8 +328,8 @@ any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTG
   dimension changes, create a new index and embed the documents again.
 - **Ollama:** reachable on an internal address, with enough CPU or GPU for the queue volume.
 - **SQS:** a dead-letter queue on `document-ready`, and a visibility timeout longer than the
-  longest embedding job. The IAM role needs `sqs:ReceiveMessage`, `sqs:DeleteMessage`,
-  `sqs:ChangeMessageVisibility`, `sqs:GetQueueAttributes` and `sqs:SendMessage`.
+  longest embedding job. The IAM permissions are under
+  [Required configuration](#required-configuration).
 - **Security:** JWT validation is on in `prod`. Set
   `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` to your identity provider, or turn it
   off with `SECURITY_JWT_ENABLED=false` only inside a private network.
