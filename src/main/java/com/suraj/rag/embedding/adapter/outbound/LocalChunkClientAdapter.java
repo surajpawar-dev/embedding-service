@@ -34,7 +34,8 @@ public class LocalChunkClientAdapter implements ChunkClientPort {
                                     "local",
                                     null,
                                     Map.of(),
-                                    Instant.now());
+                                    Instant.now(),
+                                    null);
                         })
                 .toList();
     }

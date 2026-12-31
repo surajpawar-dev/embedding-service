@@ -256,6 +256,10 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `SECURITY_JWT_AUDIENCE` | `rag-platform` | Expected `aud` claim |
 | `AUTH_TOKEN_URI` | `http://localhost:8084/oauth2/token` | Where this service gets its own token |
 | `AUTH_CLIENT_ID` / `AUTH_CLIENT_SECRET` | `embedding-service` / empty | This service's account on the auth service. With an empty secret, calls go out without a token |
+| `QUERY_CACHE_ENABLED` | `false` | Keep the embedding of each search question in Redis, so a repeated question skips the model call |
+| `QUERY_CACHE_TTL` | `1h` | How long a cached question embedding is kept |
+| `QUERY_CACHE_KEY_PREFIX` | `rag:query-embedding:` | Prefix of the Redis keys |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / empty | Redis for the cache. Only used while the cache is on |
 
 ## Login
 
@@ -274,6 +278,29 @@ TOKEN=$(curl -s -X POST http://localhost:8084/api/v1/auth/login \
 
 Then add `-H "Authorization: Bearer $TOKEN"` to the requests below. With login off (the local
 default) the requests work as they are.
+
+### Whose documents a search returns
+
+Each chunk carries the id of the person who uploaded its document (`ownerId`, the `sub` of their
+token), and the vector index stores it. A search made with a person's token only returns chunks
+they own. Admins and other services see every document, and so does everyone while login is off.
+Chunks embedded before owners were recorded have no owner, so only admins and services find
+them. Upload such a document again to make it searchable for its owner.
+
+An index created by an older version gets the new `ownerId` field at startup.
+
+## Question cache
+
+Turn the cache on with Redis running:
+
+```bash
+QUERY_CACHE_ENABLED=true docker compose --profile cache up -d
+```
+
+The key is a SHA-256 hash of the question and the model, so Redis never holds what someone asked.
+If Redis cannot be reached, searches carry on and call the model, and the
+`rag_query_embedding_cache_total{result="error"}` metric goes up. Hits and misses are counted the
+same way.
 
 ## Test it
 

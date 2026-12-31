@@ -39,6 +39,7 @@ public class EmbeddingVectorMapper {
                 chunk.metadata(),
                 documentChecksum,
                 chunk.checksum(),
+                chunk.ownerId(),
                 Instant.now());
     }
 }

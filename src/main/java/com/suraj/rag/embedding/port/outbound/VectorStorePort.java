@@ -1,6 +1,7 @@
 package com.suraj.rag.embedding.port.outbound;
 
 import com.suraj.rag.embedding.domain.EmbeddingVector;
+import com.suraj.rag.embedding.domain.SearchFilter;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,23 +15,17 @@ public interface VectorStorePort {
 
     void deleteByDocumentIdAndModel(UUID documentId, String embeddingModel);
 
-    List<ScoredEmbeddingVector> search(
-            float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel);
+    List<ScoredEmbeddingVector> search(float[] queryEmbedding, int topK, SearchFilter filter);
 
     /** Full-text (BM25) search over chunk content, title and section. */
-    List<ScoredEmbeddingVector> keywordSearch(
-            String queryText, int topK, List<UUID> documentIds, String embeddingModel);
+    List<ScoredEmbeddingVector> keywordSearch(String queryText, int topK, SearchFilter filter);
 
     /**
      * Keyword and vector search merged into one ranking. Scores are fusion scores, so they only
      * order the results and are not comparable with vector similarity.
      */
     List<ScoredEmbeddingVector> hybridSearch(
-            String queryText,
-            float[] queryEmbedding,
-            int topK,
-            List<UUID> documentIds,
-            String embeddingModel);
+            String queryText, float[] queryEmbedding, int topK, SearchFilter filter);
 
     record ScoredEmbeddingVector(EmbeddingVector vector, double score) {}
 }

@@ -24,6 +24,7 @@ public record EmbeddingVector(
         Map<String, Object> metadata,
         String documentChecksum,
         String checksum,
+        String ownerId,
         Instant createdAt) {
 
     @Override

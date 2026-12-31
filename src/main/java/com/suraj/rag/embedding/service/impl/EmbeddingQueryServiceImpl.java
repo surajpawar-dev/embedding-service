@@ -4,6 +4,7 @@ import com.suraj.rag.embedding.config.EmbeddingProperties;
 import com.suraj.rag.embedding.config.SearchProperties;
 import com.suraj.rag.embedding.domain.EmbeddingStatus;
 import com.suraj.rag.embedding.domain.EmbeddingStatusPolicy;
+import com.suraj.rag.embedding.domain.SearchFilter;
 import com.suraj.rag.embedding.domain.SearchMode;
 import com.suraj.rag.embedding.dto.EmbeddingResponse;
 import com.suraj.rag.embedding.dto.EmbeddingSearchMatch;
@@ -11,12 +12,15 @@ import com.suraj.rag.embedding.dto.EmbeddingSearchRequest;
 import com.suraj.rag.embedding.dto.EmbeddingSearchResponse;
 import com.suraj.rag.embedding.dto.StatusResponse;
 import com.suraj.rag.embedding.metrics.EmbeddingMetrics;
+import com.suraj.rag.embedding.platform.security.Caller;
 import com.suraj.rag.embedding.port.inbound.QueryEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.SearchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingJobStorePort;
+import com.suraj.rag.embedding.port.outbound.QueryEmbeddingCachePort;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,6 +37,8 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
     private final EmbeddingProperties embeddingProperties;
     private final EmbeddingMetrics metrics;
     private final SearchProperties searchProperties;
+    private final Caller caller;
+    private final QueryEmbeddingCachePort queryEmbeddingCache;
 
     public EmbeddingQueryServiceImpl(
             EmbeddingJobStorePort jobStorePort,
@@ -41,7 +47,9 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
             VectorStorePort vectorStorePort,
             EmbeddingProperties embeddingProperties,
             EmbeddingMetrics metrics,
-            SearchProperties searchProperties) {
+            SearchProperties searchProperties,
+            Caller caller,
+            QueryEmbeddingCachePort queryEmbeddingCache) {
         this.jobStorePort = jobStorePort;
         this.statusPolicy = statusPolicy;
         this.embeddingGeneratorPort = embeddingGeneratorPort;
@@ -49,6 +57,8 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
         this.embeddingProperties = embeddingProperties;
         this.metrics = metrics;
         this.searchProperties = searchProperties;
+        this.caller = caller;
+        this.queryEmbeddingCache = queryEmbeddingCache;
     }
 
     @Override
@@ -83,29 +93,21 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
                 request.keywordQuery() == null || request.keywordQuery().isBlank()
                         ? request.query()
                         : request.keywordQuery();
-        float[] queryEmbedding =
-                metrics.recordOllama(
-                                () ->
-                                        embeddingGeneratorPort.embed(
-                                                java.util.List.of(request.query()),
-                                                embeddingProperties.model()))
-                        .getFirst();
+        SearchFilter filter =
+                new SearchFilter(
+                        request.documentIds(),
+                        caller.ownerScope().orElse(null),
+                        embeddingProperties.model());
+        float[] queryEmbedding = queryEmbedding(request.query());
         return new EmbeddingSearchResponse(
                 metrics
                         .recordVectorSearch(
                                 () ->
                                         mode == SearchMode.HYBRID
                                                 ? vectorStorePort.hybridSearch(
-                                                        keywordQuery,
-                                                        queryEmbedding,
-                                                        topK,
-                                                        request.documentIds(),
-                                                        embeddingProperties.model())
+                                                        keywordQuery, queryEmbedding, topK, filter)
                                                 : vectorStorePort.search(
-                                                        queryEmbedding,
-                                                        topK,
-                                                        request.documentIds(),
-                                                        embeddingProperties.model()))
+                                                        queryEmbedding, topK, filter))
                         .stream()
                         .map(
                                 match ->
@@ -135,5 +137,22 @@ public class EmbeddingQueryServiceImpl implements QueryEmbeddingUseCase, SearchE
         if (value != null) {
             metadata.put(key, value);
         }
+    }
+
+    private float[] queryEmbedding(String query) {
+        String model = embeddingProperties.model();
+        return queryEmbeddingCache
+                .find(model, query)
+                .orElseGet(
+                        () -> {
+                            float[] embedding =
+                                    metrics.recordOllama(
+                                                    () ->
+                                                            embeddingGeneratorPort.embed(
+                                                                    List.of(query), model))
+                                            .getFirst();
+                            queryEmbeddingCache.store(model, query, embedding);
+                            return embedding;
+                        });
     }
 }

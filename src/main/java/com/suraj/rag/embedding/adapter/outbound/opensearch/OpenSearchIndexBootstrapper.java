@@ -1,11 +1,13 @@
 package com.suraj.rag.embedding.adapter.outbound.opensearch;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.suraj.rag.embedding.config.OpenSearchProperties;
 import com.suraj.rag.embedding.exception.VectorStoreException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.opensearch.client.Request;
 import org.opensearch.client.ResponseException;
 import org.opensearch.client.RestClient;
@@ -22,6 +24,13 @@ import org.springframework.stereotype.Component;
 public class OpenSearchIndexBootstrapper implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(OpenSearchIndexBootstrapper.class);
+    private static final String DEFINITION_FILE = "opensearch/document_embeddings_768.json";
+    private static final String MAPPING = "/_mapping";
+    private static final String MAPPINGS = "mappings";
+    private static final String MAPPING_PROPERTIES = "properties";
+
+    /** Fields added after the first release; an older index gets them at startup. */
+    private static final List<String> LATER_FIELDS = List.of(OpenSearchFields.FIELD_OWNER_ID);
 
     private final RestClient restClient;
     private final OpenSearchProperties properties;
@@ -40,6 +49,7 @@ public class OpenSearchIndexBootstrapper implements ApplicationRunner {
             return;
         }
         if (indexExists()) {
+            addLaterFields();
             return;
         }
         Request request =
@@ -58,6 +68,32 @@ public class OpenSearchIndexBootstrapper implements ApplicationRunner {
         } catch (IOException exception) {
             throw new VectorStoreException("Failed to create OpenSearch vector index", exception);
         }
+    }
+
+    /**
+     * Adds fields that came after the index was first created. Adding a field to a mapping is
+     * allowed on a live index; documents written before keep no value for it.
+     */
+    private void addLaterFields() {
+        String indexName = properties.bootstrap().indexName();
+        Request request = new Request(OpenSearchFields.PUT, "/" + indexName + MAPPING);
+        request.setJsonEntity(laterFieldsMapping());
+        try {
+            restClient.performRequest(request);
+            log.info("Checked the fields of OpenSearch vector index {}", indexName);
+        } catch (IOException exception) {
+            throw new VectorStoreException(
+                    "Failed to update the OpenSearch vector index mapping", exception);
+        }
+    }
+
+    String laterFieldsMapping() {
+        ObjectNode fields = objectMapper.createObjectNode();
+        JsonNode defined = definitionFile().path(MAPPINGS).path(MAPPING_PROPERTIES);
+        LATER_FIELDS.forEach(field -> fields.set(field, defined.path(field)));
+        ObjectNode mapping = objectMapper.createObjectNode();
+        mapping.set(MAPPING_PROPERTIES, fields);
+        return mapping.toString();
     }
 
     private boolean indexExists() {
@@ -88,14 +124,19 @@ public class OpenSearchIndexBootstrapper implements ApplicationRunner {
         }
     }
 
+    private ObjectNode definitionFile() {
+        try {
+            ClassPathResource resource = new ClassPathResource(DEFINITION_FILE);
+            return (ObjectNode)
+                    objectMapper.readTree(resource.getContentAsString(StandardCharsets.UTF_8));
+        } catch (IOException exception) {
+            throw new VectorStoreException("Failed to load OpenSearch index definition", exception);
+        }
+    }
+
     private String indexDefinition() {
         try {
-            ClassPathResource resource =
-                    new ClassPathResource("opensearch/document_embeddings_768.json");
-            ObjectNode definition =
-                    (ObjectNode)
-                            objectMapper.readTree(
-                                    resource.getContentAsString(StandardCharsets.UTF_8));
+            ObjectNode definition = definitionFile();
             ObjectNode index =
                     (ObjectNode) definition.path("settings").path(OpenSearchFields.INDEX);
             OpenSearchProperties.Bootstrap bootstrap = properties.bootstrap();

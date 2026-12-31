@@ -1,6 +1,7 @@
 package com.suraj.rag.embedding.adapter.outbound.opensearch;
 
 import com.suraj.rag.embedding.domain.EmbeddingVector;
+import com.suraj.rag.embedding.domain.SearchFilter;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -53,14 +54,9 @@ public class InMemoryVectorStoreAdapter implements VectorStorePort {
 
     @Override
     public List<ScoredEmbeddingVector> search(
-            float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel) {
+            float[] queryEmbedding, int topK, SearchFilter filter) {
         return vectorsByChunkId.values().stream()
-                .filter(vector -> embeddingModel.equals(vector.embeddingModel()))
-                .filter(
-                        vector ->
-                                documentIds == null
-                                        || documentIds.isEmpty()
-                                        || documentIds.contains(vector.documentId()))
+                .filter(filter::matches)
                 .map(
                         vector ->
                                 new ScoredEmbeddingVector(
@@ -72,15 +68,10 @@ public class InMemoryVectorStoreAdapter implements VectorStorePort {
 
     @Override
     public List<ScoredEmbeddingVector> keywordSearch(
-            String queryText, int topK, List<UUID> documentIds, String embeddingModel) {
+            String queryText, int topK, SearchFilter filter) {
         Set<String> terms = terms(queryText);
         return vectorsByChunkId.values().stream()
-                .filter(vector -> embeddingModel.equals(vector.embeddingModel()))
-                .filter(
-                        vector ->
-                                documentIds == null
-                                        || documentIds.isEmpty()
-                                        || documentIds.contains(vector.documentId()))
+                .filter(filter::matches)
                 .map(vector -> new ScoredEmbeddingVector(vector, overlap(terms, vector)))
                 .filter(hit -> hit.score() > 0)
                 .sorted(Comparator.comparingDouble(ScoredEmbeddingVector::score).reversed())
@@ -90,16 +81,12 @@ public class InMemoryVectorStoreAdapter implements VectorStorePort {
 
     @Override
     public List<ScoredEmbeddingVector> hybridSearch(
-            String queryText,
-            float[] queryEmbedding,
-            int topK,
-            List<UUID> documentIds,
-            String embeddingModel) {
+            String queryText, float[] queryEmbedding, int topK, SearchFilter filter) {
         int candidates = Math.max(topK, CANDIDATES);
         return ReciprocalRankFusion.fuse(
                 List.of(
-                        keywordSearch(queryText, candidates, documentIds, embeddingModel),
-                        search(queryEmbedding, candidates, documentIds, embeddingModel)),
+                        keywordSearch(queryText, candidates, filter),
+                        search(queryEmbedding, candidates, filter)),
                 RANK_CONSTANT,
                 topK);
     }

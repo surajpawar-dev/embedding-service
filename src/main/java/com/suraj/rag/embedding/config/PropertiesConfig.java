@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
     AwsSqsProperties.class,
     SecurityProperties.class,
     SearchProperties.class,
-    OutboxProperties.class
+    OutboxProperties.class,
+    QueryCacheProperties.class
 })
 public class PropertiesConfig {}

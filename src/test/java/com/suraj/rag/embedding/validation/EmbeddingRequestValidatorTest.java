@@ -53,7 +53,8 @@ class EmbeddingRequestValidatorTest {
                         "test",
                         null,
                         Map.of(),
-                        Instant.now());
+                        Instant.now(),
+                        null);
 
         assertThatThrownBy(() -> validator.validateFetchedChunks(request, List.of(chunk)))
                 .isInstanceOfSatisfying(

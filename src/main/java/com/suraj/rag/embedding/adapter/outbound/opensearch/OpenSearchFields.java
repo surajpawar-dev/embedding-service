@@ -18,6 +18,7 @@ final class OpenSearchFields {
     static final String FIELD_EMBEDDING_MODEL = "embeddingModel";
     static final String FIELD_LANGUAGE = "language";
     static final String FIELD_METADATA = "metadata";
+    static final String FIELD_OWNER_ID = "ownerId";
     static final String FIELD_PAGE_NUMBER = "pageNumber";
     static final String FIELD_PARENT_CHUNK_ID = "parentChunkId";
     static final String FIELD_SECTION = "section";

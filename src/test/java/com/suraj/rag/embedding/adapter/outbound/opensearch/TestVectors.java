@@ -13,6 +13,11 @@ final class TestVectors {
     private TestVectors() {}
 
     static EmbeddingVector vector(UUID documentId, String content, float... embedding) {
+        return ownedVector(documentId, null, content, embedding);
+    }
+
+    static EmbeddingVector ownedVector(
+            UUID documentId, String ownerId, String content, float... embedding) {
         return new EmbeddingVector(
                 UUID.randomUUID(),
                 UUID.randomUUID(),
@@ -31,6 +36,7 @@ final class TestVectors {
                 Map.of(),
                 "doc-checksum",
                 "chunk-checksum",
+                ownerId,
                 Instant.now());
     }
 

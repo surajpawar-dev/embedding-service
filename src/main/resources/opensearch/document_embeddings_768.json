@@ -24,6 +24,7 @@
       "embeddingId": { "type": "keyword" },
       "chunkId": { "type": "keyword" },
       "documentId": { "type": "keyword" },
+      "ownerId": { "type": "keyword" },
       "chunkOrder": { "type": "integer" },
       "content": {
         "type": "text",

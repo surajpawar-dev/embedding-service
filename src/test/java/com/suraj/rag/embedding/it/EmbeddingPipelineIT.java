@@ -5,6 +5,10 @@ import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.suraj.rag.embedding.config.EmbeddingProperties;
+import com.suraj.rag.embedding.domain.EmbeddingVector;
+import com.suraj.rag.embedding.domain.SearchFilter;
+import com.suraj.rag.embedding.port.outbound.VectorStorePort;
 import com.suraj.rag.embedding.support.StubServer;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,6 +45,8 @@ class EmbeddingPipelineIT {
 
     @Autowired private TestRestTemplate rest;
     @Autowired private ObjectMapper mapper;
+    @Autowired private VectorStorePort vectorStore;
+    @Autowired private EmbeddingProperties embeddingProperties;
 
     @Test
     void aReadyDocumentIsEmbeddedSearchableAndAnnounced() throws Exception {
@@ -168,6 +174,28 @@ class EmbeddingPipelineIT {
     }
 
     @Test
+    void openSearchKeepsTheOwnerAndFiltersByIt() throws Exception {
+        UUID documentId = UUID.randomUUID();
+        UUID chunkId = ownedDocument(documentId, "user-1", "The parking garage closes at ten.");
+        embedThroughTheApi(documentId, 1);
+        String model = embeddingProperties.model();
+
+        assertThat(vectorStore.findByChunkId(chunkId))
+                .get()
+                .extracting(EmbeddingVector::ownerId)
+                .isEqualTo("user-1");
+        assertThat(
+                        vectorStore.keywordSearch(
+                                "parking garage", 5, new SearchFilter(List.of(), "user-2", model)))
+                .isEmpty();
+        assertThat(
+                        vectorStore.keywordSearch(
+                                "parking garage", 5, new SearchFilter(List.of(), "user-1", model)))
+                .extracting(hit -> hit.vector().chunkId())
+                .containsExactly(chunkId);
+    }
+
+    @Test
     void aSearchWithoutAQuestionIsRejected() {
         ResponseEntity<String> response =
                 rest.postForEntity(EMBEDDINGS + "/search", Map.of("topK", 3), String.class);
@@ -208,7 +236,16 @@ class EmbeddingPipelineIT {
                                         .isEqualTo("READY"));
     }
 
+    private UUID ownedDocument(UUID documentId, String ownerId, String text) throws Exception {
+        return serveOwnedDocument(documentId, ownerId, text).getFirst();
+    }
+
     private List<UUID> serveDocument(UUID documentId, String... texts) throws Exception {
+        return serveOwnedDocument(documentId, null, texts);
+    }
+
+    private List<UUID> serveOwnedDocument(UUID documentId, String ownerId, String... texts)
+            throws Exception {
         List<UUID> ids = new ArrayList<>();
         List<Map<String, Object>> chunks = new ArrayList<>();
         for (int i = 0; i < texts.length; i++) {
@@ -226,6 +263,7 @@ class EmbeddingPipelineIT {
             chunk.put("source", "test.pdf");
             chunk.put("metadata", Map.of("fileName", "test.pdf"));
             chunk.put("createdAt", Instant.now().toString());
+            chunk.put("ownerId", ownerId);
             chunks.add(chunk);
         }
         String document =

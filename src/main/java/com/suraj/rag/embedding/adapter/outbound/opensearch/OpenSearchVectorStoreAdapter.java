@@ -8,6 +8,7 @@ import com.suraj.rag.embedding.config.OpenSearchProperties;
 import com.suraj.rag.embedding.config.ResilienceNames;
 import com.suraj.rag.embedding.config.SearchProperties;
 import com.suraj.rag.embedding.domain.EmbeddingVector;
+import com.suraj.rag.embedding.domain.SearchFilter;
 import com.suraj.rag.embedding.exception.VectorStoreException;
 import com.suraj.rag.embedding.platform.aop.Monitored;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort;
@@ -175,13 +176,13 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     @Override
     @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> search(
-            float[] queryEmbedding, int topK, List<UUID> documentIds, String embeddingModel) {
+            float[] queryEmbedding, int topK, SearchFilter filter) {
         Map<String, Object> body =
                 Map.of(
                         OpenSearchFields.SIZE,
                         topK,
                         OpenSearchFields.QUERY,
-                        knnQuery(queryEmbedding, topK, documentIds, embeddingModel),
+                        knnQuery(queryEmbedding, topK, filter),
                         OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         return toScored(executeSearch(body));
@@ -190,13 +191,13 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     @Override
     @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> keywordSearch(
-            String queryText, int topK, List<UUID> documentIds, String embeddingModel) {
+            String queryText, int topK, SearchFilter filter) {
         Map<String, Object> body =
                 Map.of(
                         OpenSearchFields.SIZE,
                         topK,
                         OpenSearchFields.QUERY,
-                        keywordQuery(queryText, documentIds, embeddingModel),
+                        keywordQuery(queryText, filter),
                         OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         return toScored(executeSearch(body));
@@ -205,17 +206,12 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     @Override
     @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> hybridSearch(
-            String queryText,
-            float[] queryEmbedding,
-            int topK,
-            List<UUID> documentIds,
-            String embeddingModel) {
+            String queryText, float[] queryEmbedding, int topK, SearchFilter filter) {
         SearchProperties.Hybrid hybrid = searchProperties.hybrid();
         int candidates = Math.max(topK, hybrid.candidates());
         if (hybridSearchSupport.pipelineAvailable()) {
             try {
-                return pipelineHybridSearch(
-                        queryText, queryEmbedding, topK, candidates, documentIds, embeddingModel);
+                return pipelineHybridSearch(queryText, queryEmbedding, topK, candidates, filter);
             } catch (ResponseException exception) {
                 // A 4xx means the pipeline or the hybrid query is not usable on this cluster, so
                 // this service stops trying it and merges the results itself from now on
@@ -235,19 +231,14 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         }
         return ReciprocalRankFusion.fuse(
                 List.of(
-                        keywordSearch(queryText, candidates, documentIds, embeddingModel),
-                        search(queryEmbedding, candidates, documentIds, embeddingModel)),
+                        keywordSearch(queryText, candidates, filter),
+                        search(queryEmbedding, candidates, filter)),
                 hybrid.rankConstant(),
                 topK);
     }
 
     private List<ScoredEmbeddingVector> pipelineHybridSearch(
-            String queryText,
-            float[] queryEmbedding,
-            int topK,
-            int candidates,
-            List<UUID> documentIds,
-            String embeddingModel)
+            String queryText, float[] queryEmbedding, int topK, int candidates, SearchFilter filter)
             throws IOException {
         Map<String, Object> body =
                 Map.of(
@@ -259,13 +250,8 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                 Map.of(
                                         "queries",
                                         List.of(
-                                                keywordQuery(
-                                                        queryText, documentIds, embeddingModel),
-                                                knnQuery(
-                                                        queryEmbedding,
-                                                        candidates,
-                                                        documentIds,
-                                                        embeddingModel)))),
+                                                keywordQuery(queryText, filter),
+                                                knnQuery(queryEmbedding, candidates, filter)))),
                         OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         Request request =
@@ -276,8 +262,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         return hits.size() > topK ? hits.subList(0, topK) : hits;
     }
 
-    private Map<String, Object> knnQuery(
-            float[] queryEmbedding, int k, List<UUID> documentIds, String embeddingModel) {
+    private Map<String, Object> knnQuery(float[] queryEmbedding, int k, SearchFilter filter) {
         // The filter sits inside the knn clause so OpenSearch filters while it searches
         // (efficient filtering). As a post-filter it could drop every one of the k nearest
         // neighbours and return nothing for a document-scoped question.
@@ -293,13 +278,10 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                 OpenSearchFields.FILTER,
                                 Map.of(
                                         OpenSearchFields.BOOL,
-                                        Map.of(
-                                                OpenSearchFields.FILTER,
-                                                filters(documentIds, embeddingModel))))));
+                                        Map.of(OpenSearchFields.FILTER, filters(filter))))));
     }
 
-    private Map<String, Object> keywordQuery(
-            String queryText, List<UUID> documentIds, String embeddingModel) {
+    private Map<String, Object> keywordQuery(String queryText, SearchFilter filter) {
         return Map.of(
                 OpenSearchFields.BOOL,
                 Map.of(
@@ -316,22 +298,28 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                                                         "title^2",
                                                         "section^1.5")))),
                         OpenSearchFields.FILTER,
-                        filters(documentIds, embeddingModel)));
+                        filters(filter)));
     }
 
-    private List<Object> filters(List<UUID> documentIds, String embeddingModel) {
+    private List<Object> filters(SearchFilter filter) {
         List<Object> filters = new ArrayList<>();
         filters.add(
                 Map.of(
                         OpenSearchFields.TERM,
-                        Map.of(OpenSearchFields.FIELD_EMBEDDING_MODEL, embeddingModel)));
-        if (documentIds != null && !documentIds.isEmpty()) {
+                        Map.of(OpenSearchFields.FIELD_EMBEDDING_MODEL, filter.embeddingModel())));
+        if (!filter.documentIds().isEmpty()) {
             filters.add(
                     Map.of(
                             OpenSearchFields.TERMS,
                             Map.of(
                                     OpenSearchFields.FIELD_DOCUMENT_ID,
-                                    documentIds.stream().map(UUID::toString).toList())));
+                                    filter.documentIds().stream().map(UUID::toString).toList())));
+        }
+        if (filter.ownerId() != null) {
+            filters.add(
+                    Map.of(
+                            OpenSearchFields.TERM,
+                            Map.of(OpenSearchFields.FIELD_OWNER_ID, filter.ownerId())));
         }
         return filters;
     }
@@ -388,6 +376,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
         document.put(OpenSearchFields.FIELD_EMBEDDING_ID, vector.embeddingId().toString());
         document.put(OpenSearchFields.FIELD_CHUNK_ID, vector.chunkId().toString());
         document.put(OpenSearchFields.FIELD_DOCUMENT_ID, vector.documentId().toString());
+        document.put(OpenSearchFields.FIELD_OWNER_ID, vector.ownerId());
         document.put(OpenSearchFields.FIELD_CHUNK_ORDER, vector.chunkOrder());
         document.put(OpenSearchFields.FIELD_CONTENT, vector.content());
         if (includeEmbedding) {
@@ -430,6 +419,7 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
                 metadata(source.path(OpenSearchFields.FIELD_METADATA)),
                 textOrNull(source, OpenSearchFields.FIELD_DOCUMENT_CHECKSUM),
                 textOrNull(source, OpenSearchFields.FIELD_CHECKSUM),
+                textOrNull(source, OpenSearchFields.FIELD_OWNER_ID),
                 Instant.parse(
                         textOrDefault(
                                 source,

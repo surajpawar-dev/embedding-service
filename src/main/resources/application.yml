@@ -24,6 +24,15 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: ${REDIS_TIMEOUT:500ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:1s}
+      repositories:
+        enabled: false
 
 server:
   port: ${SERVER_PORT:8080}
@@ -188,7 +197,18 @@ resilience4j:
         retry-exceptions:
           - software.amazon.awssdk.services.sqs.model.SqsException
 
+# Optional cache of search question embeddings. Off by default; turn it on with Redis running
+# (docker compose --profile cache up).
+query-cache:
+  enabled: ${QUERY_CACHE_ENABLED:false}
+  ttl: ${QUERY_CACHE_TTL:1h}
+  key-prefix: ${QUERY_CACHE_KEY_PREFIX:rag:query-embedding:}
+
 management:
+  health:
+    # Redis is optional, so it only counts toward health while the cache is on
+    redis:
+      enabled: ${QUERY_CACHE_ENABLED:false}
   endpoints:
     web:
       exposure:

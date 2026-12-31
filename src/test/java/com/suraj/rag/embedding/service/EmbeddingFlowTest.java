@@ -6,8 +6,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -26,6 +30,7 @@ import com.suraj.rag.embedding.event.ChunksCreatedEvent;
 import com.suraj.rag.embedding.event.DocumentReadyEvent;
 import com.suraj.rag.embedding.exception.EmbeddingGenerationException;
 import com.suraj.rag.embedding.exception.InvalidEmbeddingRequestException;
+import com.suraj.rag.embedding.platform.security.Caller;
 import com.suraj.rag.embedding.port.inbound.CreateBatchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.DeleteEmbeddingUseCase;
 import com.suraj.rag.embedding.port.inbound.HandleChunksCreatedEventUseCase;
@@ -34,9 +39,11 @@ import com.suraj.rag.embedding.port.inbound.SearchEmbeddingsUseCase;
 import com.suraj.rag.embedding.port.inbound.StartDocumentEmbeddingUseCase;
 import com.suraj.rag.embedding.port.outbound.ChunkClientPort;
 import com.suraj.rag.embedding.port.outbound.EmbeddingGeneratorPort;
+import com.suraj.rag.embedding.port.outbound.QueryEmbeddingCachePort;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +52,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -72,6 +82,7 @@ class EmbeddingFlowTest {
 
     @MockitoBean private ChunkClientPort chunkClient;
     @MockitoSpyBean private EmbeddingGeneratorPort generator;
+    @MockitoSpyBean private QueryEmbeddingCachePort queryCache;
 
     @Autowired private StartDocumentEmbeddingUseCase startUseCase;
     @Autowired private CreateBatchEmbeddingsUseCase batchUseCase;
@@ -105,7 +116,8 @@ class EmbeddingFlowTest {
                                                 "handbook.pdf",
                                                 null,
                                                 Map.of(),
-                                                Instant.now()))
+                                                Instant.now(),
+                                                null))
                         .toList();
         when(chunkClient.fetchAllChunks(documentId)).thenReturn(chunks);
         when(chunkClient.fetchChunks(eq(documentId), anyList()))
@@ -132,6 +144,79 @@ class EmbeddingFlowTest {
                                                 "leave policy", 2, List.of(documentId)))
                                 .matches())
                 .hasSize(2);
+    }
+
+    @Test
+    void searchOnlyFindsTheSignedInPersonsDocuments() {
+        chunks = chunks.stream().map(chunk -> ownedBy(chunk, "user-1")).toList();
+        when(chunkClient.fetchAllChunks(documentId)).thenReturn(chunks);
+        startUseCase.start(documentId);
+        EmbeddingSearchRequest request =
+                new EmbeddingSearchRequest("leave policy", 2, List.of(documentId));
+
+        try {
+            signIn("user-2");
+            assertThat(searchUseCase.search(request).matches()).isEmpty();
+            signIn("user-1");
+            assertThat(searchUseCase.search(request).matches()).hasSize(2);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void signIn(String userId) {
+        Jwt jwt =
+                Jwt.withTokenValue("token")
+                        .header("alg", "none")
+                        .subject(userId)
+                        .claim(Caller.ROLES_CLAIM, List.of("USER"))
+                        .build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+    }
+
+    private static ChunkResponse ownedBy(ChunkResponse chunk, String ownerId) {
+        return new ChunkResponse(
+                chunk.id(),
+                chunk.documentId(),
+                chunk.chunkOrder(),
+                chunk.content(),
+                chunk.checksum(),
+                chunk.pageNumber(),
+                chunk.section(),
+                chunk.title(),
+                chunk.language(),
+                chunk.source(),
+                chunk.parentChunkId(),
+                chunk.metadata(),
+                chunk.createdAt(),
+                ownerId);
+    }
+
+    @Test
+    void aRepeatedQuestionUsesTheCachedEmbedding() {
+        startUseCase.start(documentId);
+        clearInvocations(generator);
+        doReturn(Optional.of(new float[] {0.1f, 0.2f, 0.3f}))
+                .when(queryCache)
+                .find(anyString(), eq("leave policy"));
+
+        assertThat(
+                        searchUseCase
+                                .search(
+                                        new EmbeddingSearchRequest(
+                                                "leave policy", 2, List.of(documentId)))
+                                .matches())
+                .isNotNull();
+        verify(generator, never()).embed(anyList(), anyString());
+    }
+
+    @Test
+    void aNewQuestionIsEmbeddedAndKept() {
+        startUseCase.start(documentId);
+
+        searchUseCase.search(new EmbeddingSearchRequest("parental leave", 2, List.of(documentId)));
+
+        verify(queryCache).store(anyString(), eq("parental leave"), any(float[].class));
     }
 
     @Test

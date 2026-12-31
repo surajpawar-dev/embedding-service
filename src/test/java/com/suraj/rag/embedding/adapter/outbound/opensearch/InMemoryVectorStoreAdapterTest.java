@@ -5,6 +5,7 @@ import static com.suraj.rag.embedding.adapter.outbound.opensearch.TestVectors.ve
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.suraj.rag.embedding.domain.EmbeddingVector;
+import com.suraj.rag.embedding.domain.SearchFilter;
 import com.suraj.rag.embedding.port.outbound.VectorStorePort.ScoredEmbeddingVector;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +32,8 @@ class InMemoryVectorStoreAdapterTest {
     @Test
     void keywordSearchMatchesExactTerms() {
         List<ScoredEmbeddingVector> hits =
-                store.keywordSearch("when is INV-2041 due", 5, List.of(documentId), MODEL);
+                store.keywordSearch(
+                        "when is INV-2041 due", 5, SearchFilter.of(List.of(documentId), MODEL));
 
         assertThat(hits)
                 .extracting(hit -> hit.vector().chunkId())
@@ -43,7 +45,10 @@ class InMemoryVectorStoreAdapterTest {
         // The query vector points at the refund chunk, but the words point at the invoice chunk.
         List<ScoredEmbeddingVector> hits =
                 store.hybridSearch(
-                        "INV-2041 due date", new float[] {1f, 0f}, 2, List.of(documentId), MODEL);
+                        "INV-2041 due date",
+                        new float[] {1f, 0f},
+                        2,
+                        SearchFilter.of(List.of(documentId), MODEL));
 
         assertThat(hits)
                 .extracting(hit -> hit.vector().chunkId())
@@ -52,9 +57,26 @@ class InMemoryVectorStoreAdapterTest {
 
     @Test
     void searchesRespectDocumentFilter() {
-        assertThat(store.keywordSearch("archive", 5, List.of(documentId), MODEL)).isEmpty();
-        assertThat(store.keywordSearch("archive", 5, null, MODEL))
+        assertThat(store.keywordSearch("archive", 5, SearchFilter.of(List.of(documentId), MODEL)))
+                .isEmpty();
+        assertThat(store.keywordSearch("archive", 5, SearchFilter.of(null, MODEL)))
                 .extracting(hit -> hit.vector().chunkId())
                 .containsExactly(other.chunkId());
+    }
+
+    @Test
+    void searchesOnlyReturnTheOwnersDocuments() {
+        EmbeddingVector mine = TestVectors.ownedVector(documentId, "user-1", "payroll", 1f, 1f);
+        EmbeddingVector theirs =
+                TestVectors.ownedVector(otherDocumentId, "user-2", "payroll", 1f, 1f);
+        store.upsertAll(List.of(mine, theirs));
+        SearchFilter onlyMine = new SearchFilter(List.of(), "user-1", MODEL);
+
+        assertThat(store.keywordSearch("payroll", 5, onlyMine))
+                .extracting(hit -> hit.vector().chunkId())
+                .containsExactly(mine.chunkId());
+        assertThat(store.search(new float[] {1f, 1f}, 5, onlyMine))
+                .extracting(hit -> hit.vector().ownerId())
+                .containsOnly("user-1");
     }
 }

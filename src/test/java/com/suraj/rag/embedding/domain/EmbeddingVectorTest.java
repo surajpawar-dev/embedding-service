@@ -31,6 +31,7 @@ class EmbeddingVectorTest {
                 Map.of(),
                 "dc",
                 "c",
+                null,
                 AT);
     }
 
