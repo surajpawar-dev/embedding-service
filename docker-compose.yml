@@ -1,87 +1,150 @@
+# Runs rag-embedding-service on its own, with only the infrastructure it needs.
+#
+#   docker compose up -d                      LocalStack (SQS), PostgreSQL and OpenSearch, for
+#                                             running the service from your IDE or ./mvnw
+#   docker compose --profile app up -d        the same, plus the service itself in a container
+#   docker compose --profile ollama up -d     adds Ollama and pulls the embedding model
+#
+# By default the containerised service uses mock embeddings and built-in sample chunks, so it
+# needs neither Ollama nor the document processing service. Set EMBEDDING_PROVIDER=ollama and
+# CHUNK_CLIENT_MODE=document-service to use the real ones (see README.md). Stop the parent
+# platform first: both use the same host ports.
+name: rag-embedding-service
+
+# Spring Boot readiness probe without needing curl in the image.
+x-spring-healthcheck: &spring-healthcheck
+  test:
+    - CMD-SHELL
+    - >-
+      bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 &&
+      printf "GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 &&
+      grep -q "\"status\":\"UP\"" <&3'
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 30s
+
 services:
-  postgres:
-    image: postgres:16
+  localstack:
+    image: localstack/localstack:3
     environment:
-      POSTGRES_DB: embedding
-      POSTGRES_USER: embedding
-      POSTGRES_PASSWORD: embedding
+      SERVICES: s3,sqs
+      AWS_DEFAULT_REGION: us-east-1
+      DEBUG: "0"
     ports:
-      - "5432:5432"
+      - "4566:4566"
+    volumes:
+      # Creates the documents bucket and the SQS queues with their dead-letter queues.
+      - "./localstack/init/ready.d:/etc/localstack/init/ready.d"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U embedding -d embedding"]
+      test: ["CMD-SHELL", "awslocal sqs get-queue-url --queue-name embedding-created >/dev/null 2>&1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 30
 
   opensearch:
     image: opensearchproject/opensearch:2
     environment:
       discovery.type: single-node
       plugins.security.disabled: "true"
-      OPENSEARCH_INITIAL_ADMIN_PASSWORD: admin
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
     ports:
       - "9200:9200"
-      - "9600:9600"
+    volumes:
+      - "opensearch-data:/usr/share/opensearch/data"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
       interval: 15s
+      timeout: 10s
+      retries: 30
+
+  embedding-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: embedding
+      POSTGRES_USER: embedding
+      POSTGRES_PASSWORD: embedding
+    ports:
+      - "5434:5432"
+    volumes:
+      - "embedding-db-data:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U embedding -d embedding"]
+      interval: 10s
       timeout: 5s
       retries: 10
 
   ollama:
+    profiles: ["ollama"]
     image: ollama/ollama:latest
     ports:
       - "11434:11434"
     volumes:
-      - ollama-data:/root/.ollama
+      - "ollama-data:/root/.ollama"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
+  # Downloads the embedding model once; later starts find it in the ollama-data volume.
   ollama-pull:
+    profiles: ["ollama"]
     image: ollama/ollama:latest
     depends_on:
       ollama:
-        condition: service_started
+        condition: service_healthy
     environment:
       OLLAMA_HOST: http://ollama:11434
     entrypoint: ["/bin/sh", "-c"]
-    command: >
-      until ollama list >/dev/null 2>&1; do sleep 2; done;
-      ollama pull nomic-embed-text
+    command:
+      - "ollama pull ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}"
 
   rag-embedding-service:
+    profiles: ["app"]
     build: .
     depends_on:
-      postgres:
+      localstack:
+        condition: service_healthy
+      embedding-db:
         condition: service_healthy
       opensearch:
         condition: service_healthy
-      ollama:
-        condition: service_started
-      ollama-pull:
-        condition: service_completed_successfully
+    extra_hosts:
+      # Lets the container reach a document processing service running on your machine.
+      - "host.docker.internal:host-gateway"
     environment:
+      SPRING_PROFILES_ACTIVE: local
       SERVER_PORT: 8080
-      POSTGRES_HOST: postgres
+      POSTGRES_HOST: embedding-db
       POSTGRES_PORT: 5432
       POSTGRES_DB: embedding
       POSTGRES_USER: embedding
       POSTGRES_PASSWORD: embedding
-      DOCUMENT_SERVICE_BASE_URL: http://host.docker.internal:8081
-      OLLAMA_BASE_URL: http://ollama:11434
-      OLLAMA_EMBEDDING_MODEL: nomic-embed-text
-      EMBEDDING_PROVIDER: ollama
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
+      CHUNK_CLIENT_MODE: ${CHUNK_CLIENT_MODE:-local}
+      DOCUMENT_SERVICE_BASE_URL: ${DOCUMENT_SERVICE_BASE_URL:-http://host.docker.internal:8081}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
       EMBEDDING_DIMENSION: 768
       VECTOR_STORE_MODE: opensearch
       OPENSEARCH_ENDPOINT: http://opensearch:9200
-      OPENSEARCH_USERNAME: admin
-      OPENSEARCH_PASSWORD: admin
       JOB_STORE_MODE: jpa
-      CHUNK_CLIENT_MODE: document-service
-      EVENT_PUBLISHER_MODE: logging
-      SQS_LISTENER_ENABLED: "false"
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      AWS_SQS_ENDPOINT: http://localstack:4566
+      SQS_LISTENER_ENABLED: "true"
+      EVENT_PUBLISHER_MODE: sqs
+      DOCUMENT_READY_QUEUE_URL: http://localstack:4566/000000000000/document-ready
+      EMBEDDING_CREATED_QUEUE_URL: http://localstack:4566/000000000000/embedding-created
       SECURITY_JWT_ENABLED: "false"
     ports:
-      - "8080:8080"
+      - "8082:8080"
+    healthcheck: *spring-healthcheck
 
 volumes:
+  opensearch-data:
+  embedding-db-data:
   ollama-data:
