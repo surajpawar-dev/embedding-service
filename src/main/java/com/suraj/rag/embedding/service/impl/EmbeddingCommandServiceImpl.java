@@ -33,7 +33,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class EmbeddingCommandServiceImpl
@@ -87,7 +86,6 @@ public class EmbeddingCommandServiceImpl
     }
 
     @Override
-    @Transactional
     public EmbeddingResponse create(CreateEmbeddingRequest request) {
         return createBatch(
                         new BatchEmbeddingRequest(
@@ -98,7 +96,6 @@ public class EmbeddingCommandServiceImpl
     }
 
     @Override
-    @Transactional
     public List<EmbeddingResponse> createBatch(BatchEmbeddingRequest request) {
         requestValidator.validateBatchRequest(request);
         String model = resolveModel(request.embeddingModel());
@@ -108,17 +105,15 @@ public class EmbeddingCommandServiceImpl
                                 chunkClientPort.fetchChunks(
                                         request.documentId(), request.chunkIds()));
         requestValidator.validateFetchedChunks(request, chunks);
-        return processChunks(request.documentId(), chunks, model, null).responses();
+        return processChunks(request.documentId(), chunks, model, null, false).responses();
     }
 
     @Override
-    @Transactional
     public DocumentEmbeddingResponse start(UUID documentId) {
         return embedDocument(documentId, null);
     }
 
     @Override
-    @Transactional
     public DocumentEmbeddingResponse handleDocumentReady(DocumentReadyEvent event) {
         return embedDocument(event.documentId(), event.checksum());
     }
@@ -131,8 +126,7 @@ public class EmbeddingCommandServiceImpl
                 new BatchEmbeddingRequest(
                         documentId, chunks.stream().map(ChunkResponse::id).toList(), model),
                 chunks);
-        vectorStorePort.deleteByDocumentIdAndModel(documentId, model);
-        ProcessingResult result = processChunks(documentId, chunks, model, documentChecksum);
+        ProcessingResult result = processChunks(documentId, chunks, model, documentChecksum, true);
         return new DocumentEmbeddingResponse(
                 result.jobId(),
                 documentId,
@@ -144,8 +138,23 @@ public class EmbeddingCommandServiceImpl
                 Instant.now());
     }
 
+    /**
+     * Embeds the chunks and stores their vectors.
+     *
+     * <p>Runs without a surrounding database transaction on purpose: it calls the document service,
+     * Ollama and OpenSearch, which can take minutes, and the job and failure records it writes must
+     * be kept even when a later step fails.
+     *
+     * @param replaceExisting when true, the document's existing vectors for this model are deleted
+     *     after the new embeddings were generated, so a failed run never leaves the document
+     *     without vectors.
+     */
     private ProcessingResult processChunks(
-            UUID documentId, List<ChunkResponse> chunks, String model, String documentChecksum) {
+            UUID documentId,
+            List<ChunkResponse> chunks,
+            String model,
+            String documentChecksum,
+            boolean replaceExisting) {
         String correlationId = correlationIdProvider.currentOrNew();
         UUID jobId =
                 jobStorePort.createJob(
@@ -209,6 +218,9 @@ public class EmbeddingCommandServiceImpl
                                 Instant.now()));
             }
 
+            if (replaceExisting) {
+                vectorStorePort.deleteByDocumentIdAndModel(documentId, model);
+            }
             metrics.recordVectorWrite(() -> vectorStorePort.upsertAll(vectors));
             jobStorePort.completeJob(jobId, EmbeddingStatus.READY);
             metrics.incrementProcessed(chunks.size());
@@ -260,13 +272,11 @@ public class EmbeddingCommandServiceImpl
     }
 
     @Override
-    @Transactional
     public void handle(ChunksCreatedEvent event) {
         createBatch(new BatchEmbeddingRequest(event.documentId(), event.chunkIds(), null));
     }
 
     @Override
-    @Transactional
     public void deleteByChunkId(UUID chunkId) {
         vectorStorePort.deleteByChunkId(chunkId);
     }

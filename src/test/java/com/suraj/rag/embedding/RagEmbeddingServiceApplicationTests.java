@@ -12,7 +12,8 @@ import org.springframework.boot.test.context.SpringBootTest;
             "vector-store.mode=in-memory",
             "event-publisher.mode=logging",
             "embedding.provider=mock",
-            "chunk-client.mode=local"
+            "chunk-client.mode=local",
+            "aws.sqs.listener-enabled=false"
         })
 class RagEmbeddingServiceApplicationTests {
 
