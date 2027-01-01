@@ -1,6 +1,6 @@
 spring:
   application:
-    name: rag-embedding-service
+    name: groundly-embedding-service
   cloud:
     aws:
       region:
@@ -79,7 +79,7 @@ search:
   hybrid:
     # rrf (OpenSearch 2.19+), normalization (2.10+) or client (merged in this service)
     technique: ${SEARCH_HYBRID_TECHNIQUE:rrf}
-    pipeline-name: ${SEARCH_HYBRID_PIPELINE:rag-hybrid-search}
+    pipeline-name: ${SEARCH_HYBRID_PIPELINE:groundly-hybrid-search}
     rank-constant: ${SEARCH_HYBRID_RANK_CONSTANT:60}
     keyword-weight: ${SEARCH_HYBRID_KEYWORD_WEIGHT:0.3}
     candidates: ${SEARCH_HYBRID_CANDIDATES:50}
@@ -141,12 +141,12 @@ aws:
     max-receive-count: ${SQS_MAX_RECEIVE_COUNT:5}
 
 security:
-  # Login. When enabled, API calls need a token from rag-auth-service.
+  # Login. When enabled, API calls need a token from groundly-auth-service.
   jwt:
     enabled: ${SECURITY_JWT_ENABLED:false}
     issuer-uri: ${SECURITY_JWT_ISSUER_URI:http://localhost:8084}
     jwk-set-uri: ${SECURITY_JWT_JWK_SET_URI:}
-    audience: ${SECURITY_JWT_AUDIENCE:rag-platform}
+    audience: ${SECURITY_JWT_AUDIENCE:groundly}
   # This service's account, used to read chunks from the processing service.
   service-client:
     token-uri: ${AUTH_TOKEN_URI:http://localhost:8084/oauth2/token}
@@ -170,19 +170,19 @@ resilience4j:
         failure-rate-threshold: 50
         wait-duration-in-open-state: 30s
         record-exceptions:
-          - com.suraj.rag.embedding.exception.EmbeddingGenerationException
+          - com.suraj.groundly.embedding.exception.EmbeddingGenerationException
       openSearch:
         sliding-window-size: 100
         failure-rate-threshold: 40
         wait-duration-in-open-state: 20s
         record-exceptions:
-          - com.suraj.rag.embedding.exception.VectorStoreException
+          - com.suraj.groundly.embedding.exception.VectorStoreException
       processingService:
         sliding-window-size: 50
         failure-rate-threshold: 50
         wait-duration-in-open-state: 20s
         record-exceptions:
-          - com.suraj.rag.embedding.exception.ChunkFetchException
+          - com.suraj.groundly.embedding.exception.ChunkFetchException
   retry:
     configs:
       default:
@@ -194,13 +194,13 @@ resilience4j:
     instances:
       embeddingProvider:
         retry-exceptions:
-          - com.suraj.rag.embedding.exception.EmbeddingGenerationException
+          - com.suraj.groundly.embedding.exception.EmbeddingGenerationException
       openSearch:
         retry-exceptions:
-          - com.suraj.rag.embedding.exception.VectorStoreException
+          - com.suraj.groundly.embedding.exception.VectorStoreException
       processingService:
         retry-exceptions:
-          - com.suraj.rag.embedding.exception.ChunkFetchException
+          - com.suraj.groundly.embedding.exception.ChunkFetchException
       sqs:
         retry-exceptions:
           - software.amazon.awssdk.services.sqs.model.SqsException
@@ -210,7 +210,7 @@ resilience4j:
 query-cache:
   enabled: ${QUERY_CACHE_ENABLED:false}
   ttl: ${QUERY_CACHE_TTL:1h}
-  key-prefix: ${QUERY_CACHE_KEY_PREFIX:rag:query-embedding:}
+  key-prefix: ${QUERY_CACHE_KEY_PREFIX:groundly:query-embedding:}
 
 management:
   observations:
@@ -245,7 +245,7 @@ management:
       percentiles-histogram:
         "[http.server.requests]": true
     tags:
-      application: rag-embedding-service
+      application: groundly-embedding-service
 
 platform:
   logging:

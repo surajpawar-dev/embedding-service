@@ -366,7 +366,7 @@ Content-Type: application/json
     },
     "analysis": {
       "analyzer": {
-        "rag_content_analyzer": {
+        "groundly_content_analyzer": {
           "type": "custom",
           "tokenizer": "standard",
           "filter": ["lowercase", "asciifolding", "stop"]
@@ -383,7 +383,7 @@ Content-Type: application/json
       "chunkOrder": { "type": "integer" },
       "content": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": {
             "type": "keyword",
@@ -409,14 +409,14 @@ Content-Type: application/json
       "pageNumber": { "type": "integer" },
       "section": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": { "type": "keyword", "ignore_above": 256 }
         }
       },
       "title": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": { "type": "keyword", "ignore_above": 256 }
         }
@@ -807,7 +807,7 @@ Use `application.yml`, not only `application.properties`, for structured product
 ```yaml
 spring:
   application:
-    name: rag-embedding-service
+    name: groundly-embedding-service
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:embedding}
     username: ${POSTGRES_USER:embedding}
@@ -899,7 +899,7 @@ management:
       probability: 0.1
   metrics:
     tags:
-      application: rag-embedding-service
+      application: groundly-embedding-service
 
 logging:
   level:
@@ -1017,7 +1017,7 @@ Load tests:
 ```dockerfile
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY target/rag-embedding-service.jar app.jar
+COPY target/groundly-embedding-service.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
 ```
@@ -1026,7 +1026,7 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
 
 ```yaml
 services:
-  rag-embedding-service:
+  groundly-embedding-service:
     build: .
     ports:
       - "8080:8080"
@@ -1066,28 +1066,28 @@ services:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: rag-embedding-service
+  name: groundly-embedding-service
 spec:
   replicas: 3
   selector:
     matchLabels:
-      app: rag-embedding-service
+      app: groundly-embedding-service
   template:
     metadata:
       labels:
-        app: rag-embedding-service
+        app: groundly-embedding-service
     spec:
-      serviceAccountName: rag-embedding-service
+      serviceAccountName: groundly-embedding-service
       containers:
-        - name: rag-embedding-service
-          image: company/rag-embedding-service:1.0.0
+        - name: groundly-embedding-service
+          image: company/groundly-embedding-service:1.0.0
           ports:
             - containerPort: 8080
           envFrom:
             - secretRef:
-                name: rag-embedding-service-secrets
+                name: groundly-embedding-service-secrets
             - configMapRef:
-                name: rag-embedding-service-config
+                name: groundly-embedding-service-config
           resources:
             requests:
               cpu: "1"
@@ -1111,7 +1111,7 @@ spec:
 replicaCount: 3
 
 image:
-  repository: company/rag-embedding-service
+  repository: company/groundly-embedding-service
   tag: "1.0.0"
 
 resources:

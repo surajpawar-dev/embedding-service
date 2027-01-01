@@ -2,23 +2,23 @@
 
 Spring Boot service that turns the chunks of a processed document into vectors and serves
 semantic search over them. It reads `document-ready` events from SQS, fetches the chunks from
-`rag-document-processing-service`, embeds them with Ollama, stores the vectors in OpenSearch,
+`groundly-document-processing-service`, embeds them with Ollama, stores the vectors in OpenSearch,
 keeps job state in PostgreSQL, and announces the result on the `embedding-created` queue.
 
 It does not parse PDFs, chunk text or answer questions. Those steps belong to the other services
-of the Document RAG Platform.
+of the Groundly.
 
 ## Where it fits
 
 ```text
-rag-document-processing-service ──► SQS document-ready ──► rag-embedding-service
+groundly-document-processing-service ──► SQS document-ready ──► groundly-embedding-service
                                                                │  GET /documents/{id}/chunks
                                                                │  Ollama /api/embed
                                                                │  OpenSearch (k-NN vectors)
                                                                └─► SQS embedding-created
                                                                      └─► processing service marks the document INDEXED
 
-rag-query-service ──► POST /api/v1/embeddings/search ──► top matching chunks
+groundly-query-service ──► POST /api/v1/embeddings/search ──► top matching chunks
 ```
 
 | Queue | Direction | Purpose |
@@ -56,11 +56,11 @@ create for a shared environment.
 | PostgreSQL 16 database | `embedding` | The `embedding-db` container on port 5434 | An empty database and a user that owns it (Amazon RDS or Aurora PostgreSQL). Flyway creates the tables on startup |
 | OpenSearch 2.x with k-NN | index `document_embeddings_v1`, aliases `document_embeddings_read` and `document_embeddings_write` | The `opensearch` container on port 9200. The service creates the index and aliases on startup | Amazon OpenSearch Service (k-NN is built in) or a self-run cluster. The service creates the index if its user may; otherwise create it from `docs/opensearch-index.json` and set `OPENSEARCH_BOOTSTRAP_ENABLED=false` |
 | Embedding model | `nomic-embed-text` (768 dimensions) | Not needed with `EMBEDDING_PROVIDER=mock`. For real vectors, `docker compose --profile ollama up -d` | An Ollama server reachable from the service, with the model pulled: `ollama pull nomic-embed-text` |
-| Processing service API | `GET /documents/{id}` and `/chunks` | Not needed with `CHUNK_CLIENT_MODE=local` | `rag-document-processing-service` on an internal address |
+| Processing service API | `GET /documents/{id}` and `/chunks` | Not needed with `CHUNK_CLIENT_MODE=local` | `groundly-document-processing-service` on an internal address |
 | AWS credentials | none | `test` / `test` (LocalStack accepts anything) | An IAM role on the service |
-| Auth service | `rag-auth-service` | Off locally (`SECURITY_JWT_ENABLED=false`). The parent platform turns it on and runs the auth service on port 8084 | `rag-auth-service` on an internal address. Login is on by default in dev, sit, uat and prod |
+| Auth service | `groundly-auth-service` | Off locally (`SECURITY_JWT_ENABLED=false`). The parent platform turns it on and runs the auth service on port 8084 | `groundly-auth-service` on an internal address. Login is on by default in dev, sit, uat and prod |
 
-Hybrid search also needs a search pipeline, `rag-hybrid-search`. The service creates it on
+Hybrid search also needs a search pipeline, `groundly-hybrid-search`. The service creates it on
 startup. On Amazon OpenSearch Service, use version 2.19 or later and give the service's user
 permission for `PUT _search/pipeline/*`, or create the pipeline once yourself and leave the
 user read-only. On an older cluster, set `SEARCH_HYBRID_TECHNIQUE=normalization` (2.10+) or
@@ -188,7 +188,7 @@ Each of these can be switched on by itself:
 | To use | Do this |
 | --- | --- |
 | Real Ollama embeddings | `docker compose --profile ollama up -d` (pulls `nomic-embed-text` once), or run Ollama yourself and `ollama pull nomic-embed-text`. Then set `EMBEDDING_PROVIDER=ollama` |
-| Real chunks from the processing service | Run `rag-document-processing-service` on port 8081 (its own README shows how) and set `CHUNK_CLIENT_MODE=document-service` |
+| Real chunks from the processing service | Run `groundly-document-processing-service` on port 8081 (its own README shows how) and set `CHUNK_CLIENT_MODE=document-service` |
 
 With `docker compose --profile app`, the container reaches a processing service on your machine
 at `http://host.docker.internal:8081`.
@@ -206,7 +206,7 @@ If you switch to Ollama after storing mock vectors, delete the data first
   found by both comes first. Keyword search catches exact codes, names and numbers (an invoice
   number, a clause id) that embeddings often miss.
 
-On startup the service creates the `rag-hybrid-search` search pipeline. If OpenSearch refuses
+On startup the service creates the `groundly-hybrid-search` search pipeline. If OpenSearch refuses
 it, the service logs a warning and merges the two lists itself, with the same result. Set
 `SEARCH_MODE=vector` to switch hybrid search off.
 
@@ -237,7 +237,7 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `OPENSEARCH_INDEX_NAME` | `document_embeddings_v1` | Index created on startup, behind the `document_embeddings_read` and `document_embeddings_write` aliases |
 | `SEARCH_MODE` | `hybrid` | `hybrid` (keyword + vector) or `vector` (vector only). A request can ask for either |
 | `SEARCH_HYBRID_TECHNIQUE` | `rrf` | How the two result lists are merged: `rrf` (OpenSearch 2.19+ search pipeline), `normalization` (2.10+ pipeline, weighted scores) or `client` (merged in this service, any version) |
-| `SEARCH_HYBRID_PIPELINE` | `rag-hybrid-search` | Search pipeline the service creates or updates on startup |
+| `SEARCH_HYBRID_PIPELINE` | `groundly-hybrid-search` | Search pipeline the service creates or updates on startup |
 | `SEARCH_HYBRID_RANK_CONSTANT` | `60` | The `k` in 1 / (k + rank). Higher values flatten the difference between ranks |
 | `SEARCH_HYBRID_KEYWORD_WEIGHT` | `0.3` | Keyword share of the score with `normalization`; vector gets the rest |
 | `SEARCH_HYBRID_CANDIDATES` | `50` | Hits taken from each side before merging |
@@ -252,21 +252,21 @@ shell (`set -a; . ./.env; set +a` in bash) or your IDE; `.env` is git-ignored.
 | `SQS_WAIT_TIME_SECONDS` / `SQS_VISIBILITY_TIMEOUT_SECONDS` | `20` / `300` | Long polling and how long a message stays hidden while it is worked on |
 | `SQS_RETRY_BASE_DELAY_SECONDS` / `SQS_RETRY_MAX_DELAY_SECONDS` | `10` / `120` | Wait before a failed job is tried again: 10s, 20s, 40s, 80s, then 120s |
 | `SQS_MAX_RECEIVE_COUNT` | `5` | Attempts before giving up. Must match `maxReceiveCount` in the queue's redrive policy |
-| `SECURITY_JWT_ENABLED` | `false` (`true` in dev, sit, uat and prod) | Require a token from `rag-auth-service` on every API call. Health and API docs stay open |
+| `SECURITY_JWT_ENABLED` | `false` (`true` in dev, sit, uat and prod) | Require a token from `groundly-auth-service` on every API call. Health and API docs stay open |
 | `SECURITY_JWT_ISSUER_URI` | `http://localhost:8084` | Expected `iss` claim. Must equal `AUTH_ISSUER` on the auth service |
 | `SECURITY_JWT_JWK_SET_URI` | `<issuer>/.well-known/jwks.json` | Where the public keys are, when the issuer address is not reachable from this service (in Docker, `http://auth-service:8080/.well-known/jwks.json`) |
-| `SECURITY_JWT_AUDIENCE` | `rag-platform` | Expected `aud` claim |
+| `SECURITY_JWT_AUDIENCE` | `groundly` | Expected `aud` claim |
 | `AUTH_TOKEN_URI` | `http://localhost:8084/oauth2/token` | Where this service gets its own token |
 | `AUTH_CLIENT_ID` / `AUTH_CLIENT_SECRET` | `embedding-service` / empty | This service's account on the auth service. With an empty secret, calls go out without a token |
 | `QUERY_CACHE_ENABLED` | `false` | Keep the embedding of each search question in Redis, so a repeated question skips the model call |
 | `QUERY_CACHE_TTL` | `1h` | How long a cached question embedding is kept |
-| `QUERY_CACHE_KEY_PREFIX` | `rag:query-embedding:` | Prefix of the Redis keys |
+| `QUERY_CACHE_KEY_PREFIX` | `groundly:query-embedding:` | Prefix of the Redis keys |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / empty | Redis for the cache. Only used while the cache is on |
 
 ## Login
 
 With `SECURITY_JWT_ENABLED=true`, every API call needs `Authorization: Bearer <token>` with a
-token signed by `rag-auth-service`. Calls come from the query service (the person's token, passed on). Outgoing calls: Its own service token, to read chunks from the processing service.
+token signed by `groundly-auth-service`. Calls come from the query service (the person's token, passed on). Outgoing calls: Its own service token, to read chunks from the processing service.
 
 The service checks the signature against the auth service's public keys (fetched on the first
 request and cached, so startup does not wait for the auth service), the expiry, the issuer and
@@ -275,7 +275,7 @@ the audience. Health checks, metrics and the API docs stay open.
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8084/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@rag.local","password":"admin12345"}' | jq -r .accessToken)
+  -d '{"email":"admin@groundly.local","password":"admin12345"}' | jq -r .accessToken)
 ```
 
 Then add `-H "Authorization: Bearer $TOKEN"` to the requests below. With login off (the local
@@ -307,7 +307,7 @@ QUERY_CACHE_ENABLED=true docker compose --profile cache up -d
 
 The key is a SHA-256 hash of the question and the model, so Redis never holds what someone asked.
 If Redis cannot be reached, searches carry on and call the model, and the
-`rag_query_embedding_cache_total{result="error"}` metric goes up. Hits and misses are counted the
+`groundly_query_embedding_cache_total{result="error"}` metric goes up. Hits and misses are counted the
 same way.
 
 ## Test it
@@ -407,7 +407,7 @@ Search request:
   `OTLP_TRACING_ENDPOINT` (default `http://localhost:4318/v1/traces`).
   `TRACING_SAMPLING_PROBABILITY` (default `1.0`) sets the share of requests traced.
 - **What is traced:** calls to other services carry the trace on. Health checks, metric scrapes
-  and login checks are left out. Each document-ready message gets its own span and timer, `rag.sqs.message`, tagged with the queue and `document.id`.
+  and login checks are left out. Each document-ready message gets its own span and timer, `groundly.sqs.message`, tagged with the queue and `document.id`.
 - **Logs:** each log line shows `[traceId-spanId]`.
 - **Metrics:** Prometheus metrics are at `/actuator/prometheus`, with a latency histogram for
   every endpoint.
@@ -455,7 +455,7 @@ any of these is missing: `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTG
   [Required configuration](#required-configuration).
 - **Login:** on by default in dev, sit, uat and prod. Set `SECURITY_JWT_ISSUER_URI` (and
   `SECURITY_JWT_JWK_SET_URI` if the issuer address is not reachable from here) to
-  `rag-auth-service`, and `AUTH_CLIENT_SECRET` to this service's secret. Turn it off with
+  `groundly-auth-service`, and `AUTH_CLIENT_SECRET` to this service's secret. Turn it off with
   `SECURITY_JWT_ENABLED=false` only inside a private network.
 
 Watch embedding jobs completed and failed, Ollama latency, OpenSearch bulk latency, search

@@ -8,10 +8,10 @@
     <relativePath/>
     <!-- lookup parent from repository -->
   </parent>
-  <groupId>com.suraj.rag</groupId>
-  <artifactId>rag-embedding-service</artifactId>
+  <groupId>com.suraj.groundly</groupId>
+  <artifactId>groundly-embedding-service</artifactId>
   <version>0.0.1-SNAPSHOT</version>
-  <name>rag-embedding-service</name>
+  <name>groundly-embedding-service</name>
   <description>Embedding generation, vector indexing, and semantic search service for document chunks</description>
   <url/>
   <licenses>
@@ -44,8 +44,8 @@
     <jacoco.minimum.line>0.80</jacoco.minimum.line>
     <jacoco.minimum.branch>0.65</jacoco.minimum.branch>
     <sonar.maven.version>4.0.0.4121</sonar.maven.version>
-    <sonar.projectKey>rag-embedding-service</sonar.projectKey>
-    <sonar.projectName>rag-embedding-service</sonar.projectName>
+    <sonar.projectKey>groundly-embedding-service</sonar.projectKey>
+    <sonar.projectName>groundly-embedding-service</sonar.projectName>
     <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     <sonar.coverage.exclusions>**/*Application.java,**/dto/**,**/config/*Properties.java</sonar.coverage.exclusions>
     <sonar.cpd.exclusions>**/dto/**</sonar.cpd.exclusions>

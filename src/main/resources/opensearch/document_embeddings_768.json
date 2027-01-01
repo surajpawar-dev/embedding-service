@@ -10,7 +10,7 @@
     },
     "analysis": {
       "analyzer": {
-        "rag_content_analyzer": {
+        "groundly_content_analyzer": {
           "type": "custom",
           "tokenizer": "standard",
           "filter": ["lowercase", "asciifolding", "stop"]
@@ -28,7 +28,7 @@
       "chunkOrder": { "type": "integer" },
       "content": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": { "type": "keyword", "ignore_above": 256 }
         }
@@ -51,14 +51,14 @@
       "pageNumber": { "type": "integer" },
       "section": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": { "type": "keyword", "ignore_above": 256 }
         }
       },
       "title": {
         "type": "text",
-        "analyzer": "rag_content_analyzer",
+        "analyzer": "groundly_content_analyzer",
         "fields": {
           "keyword": { "type": "keyword", "ignore_above": 256 }
         }

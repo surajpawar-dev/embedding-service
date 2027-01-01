@@ -1,4 +1,4 @@
-# Runs rag-embedding-service on its own, with only the infrastructure it needs.
+# Runs groundly-embedding-service on its own, with only the infrastructure it needs.
 #
 #   docker compose up -d                      LocalStack (SQS), PostgreSQL and OpenSearch, for
 #                                             running the service from your IDE or ./mvnw
@@ -9,7 +9,7 @@
 # needs neither Ollama nor the document processing service. Set EMBEDDING_PROVIDER=ollama and
 # CHUNK_CLIENT_MODE=document-service to use the real ones (see README.md). Stop the parent
 # platform first: both use the same host ports.
-name: rag-embedding-service
+name: groundly-embedding-service
 
 # Spring Boot readiness probe without needing curl in the image.
 x-spring-healthcheck: &spring-healthcheck
@@ -101,7 +101,7 @@ services:
     command:
       - "ollama pull ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}"
 
-  rag-embedding-service:
+  groundly-embedding-service:
     profiles: ["app"]
     build: .
     depends_on:

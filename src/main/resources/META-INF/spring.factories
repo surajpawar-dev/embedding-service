@@ -1,1 +1,1 @@
-org.springframework.boot.BootstrapRegistryInitializer=com.suraj.rag.embedding.platform.config.SettingsBucketAccess
+org.springframework.boot.BootstrapRegistryInitializer=com.suraj.groundly.embedding.platform.config.SettingsBucketAccess
