@@ -29,7 +29,8 @@ public record SearchProperties(@NotNull SearchMode mode, @Valid Hybrid hybrid) {
      * @param rankConstant the {@code k} in 1 / (k + rank) for reciprocal rank fusion
      * @param keywordWeight share of the keyword score for {@code NORMALIZATION}; the vector score
      *     gets the rest
-     * @param candidates hits taken from each of the keyword and vector searches before merging
+     * @param candidates hits taken from each of the keyword and vector searches before merging;
+     *     vector-only search gathers as many before keeping the best
      */
     public record Hybrid(
             @NotNull Technique technique,

@@ -189,12 +189,16 @@ public class OpenSearchVectorStoreAdapter implements VectorStorePort {
     @Retry(name = ResilienceNames.OPEN_SEARCH)
     public List<ScoredEmbeddingVector> search(
             float[] queryEmbedding, int topK, SearchFilter filter) {
+        // The nearest-neighbour search is approximate, and with a document filter it can miss the
+        // best passage when it only gathers topK candidates. Gathering the same number of
+        // candidates as hybrid search, then returning the best topK, makes that far less likely.
+        int candidates = Math.max(topK, searchProperties.hybrid().candidates());
         Map<String, Object> body =
                 Map.of(
                         OpenSearchFields.SIZE,
                         topK,
                         OpenSearchFields.QUERY,
-                        knnQuery(queryEmbedding, topK, filter),
+                        knnQuery(queryEmbedding, candidates, filter),
                         OpenSearchFields.SOURCE,
                         SOURCE_WITHOUT_EMBEDDING);
         return toScored(executeSearch(body));
