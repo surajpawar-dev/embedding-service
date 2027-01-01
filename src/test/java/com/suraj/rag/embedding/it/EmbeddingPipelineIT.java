@@ -97,20 +97,27 @@ class EmbeddingPipelineIT {
                                     .isEqualTo(chunkIds.get(0).toString());
                         });
 
-        JsonNode vector =
-                search(
-                        Map.of(
-                                "query",
-                                "Northwind invoice total",
-                                "topK",
-                                2,
-                                "documentIds",
-                                List.of(documentId),
-                                "mode",
-                                "vector"));
-        assertThat(vector.path("mode").asText()).isEqualTo("VECTOR");
-        assertThat(vector.at("/matches/0/chunkId").asText()).isEqualTo(chunkIds.get(1).toString());
-        assertThat(vector.at("/matches/0/content").asText()).contains("INV-3107");
+        await().atMost(Duration.ofSeconds(10))
+                .untilAsserted(
+                        () -> {
+                            JsonNode vector =
+                                    search(
+                                            Map.of(
+                                                    "query",
+                                                    "Northwind invoice total",
+                                                    "topK",
+                                                    2,
+                                                    "documentIds",
+                                                    List.of(documentId),
+                                                    "mode",
+                                                    "vector"));
+                            assertThat(vector.path("mode").asText()).isEqualTo("VECTOR");
+                            assertThat(vector.at("/matches/0/chunkId").asText())
+                                    .as("vector matches for chunks %s: %s", chunkIds, vector)
+                                    .isEqualTo(chunkIds.get(1).toString());
+                            assertThat(vector.at("/matches/0/content").asText())
+                                    .contains("INV-3107");
+                        });
 
         JsonNode event = awaitEmbeddingCreated(documentId);
         assertThat(event.path("eventType").asText()).isNotBlank();
