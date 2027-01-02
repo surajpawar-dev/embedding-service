@@ -125,6 +125,9 @@ aws:
   region: ${AWS_REGION:us-east-1}
   sqs:
     listener-enabled: ${SQS_LISTENER_ENABLED:false}
+    # Each queue's size is published every minute, with its dead-letter queue: <name><suffix>.
+    depth-check-ms: ${SQS_DEPTH_CHECK_MS:60000}
+    dead-letter-suffix: ${SQS_DEAD_LETTER_SUFFIX:-dlq}
     endpoint: ${AWS_SQS_ENDPOINT:}
     document-ready-queue-url: ${DOCUMENT_READY_QUEUE_URL:}
     document-deleted-queue-url: ${DOCUMENT_DELETED_QUEUE_URL:}

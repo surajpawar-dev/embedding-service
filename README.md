@@ -118,6 +118,14 @@ IAM policy for this service's role (replace the region and account id):
     },
     {
       "Effect": "Allow",
+      "Action": "sqs:GetQueueAttributes",
+      "Resource": [
+        "arn:aws:sqs:us-east-1:<account-id>:document-ready",
+        "arn:aws:sqs:us-east-1:<account-id>:document-ready-dlq"
+      ]
+    },
+    {
+      "Effect": "Allow",
       "Action": "sqs:SendMessage",
       "Resource": "arn:aws:sqs:us-east-1:<account-id>:embedding-created"
     }
