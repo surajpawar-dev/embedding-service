@@ -26,7 +26,7 @@ x-spring-healthcheck: &spring-healthcheck
 
 services:
   localstack:
-    image: localstack/localstack:3
+    image: localstack/localstack:3.8.1
     environment:
       SERVICES: s3,sqs
       AWS_DEFAULT_REGION: us-east-1
@@ -43,7 +43,7 @@ services:
       retries: 30
 
   opensearch:
-    image: opensearchproject/opensearch:2
+    image: opensearchproject/opensearch:2.19.9
     environment:
       discovery.type: single-node
       plugins.security.disabled: "true"
@@ -60,7 +60,7 @@ services:
       retries: 30
 
   embedding-db:
-    image: postgres:16
+    image: postgres:16.16
     environment:
       POSTGRES_DB: embedding
       POSTGRES_USER: embedding
@@ -77,7 +77,7 @@ services:
 
   ollama:
     profiles: ["ollama"]
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.26
     ports:
       - "11434:11434"
     volumes:
@@ -91,7 +91,7 @@ services:
   # Downloads the embedding model once; later starts find it in the ollama-data volume.
   ollama-pull:
     profiles: ["ollama"]
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.26
     depends_on:
       ollama:
         condition: service_healthy
